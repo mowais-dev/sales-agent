@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VICIdial Test Simulator — Dynamic Solutions SMS</title>
+  <style>
+    :root {
+      --bg-dark: #090d16;
+      --card-dark: #111827;
+      --accent: #2563eb;
+      --accent-glow: rgba(37, 99, 235, 0.3);
+      --success: #10b981;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --vici-tan: #f5eedc;
+      --vici-border: #999999;
+      --vici-header: #dddddd;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-dark);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* TOP TEST CONTROLLER BAR */
+    .top-toolbar {
+      background: #0f172a;
+      border-bottom: 2px solid #1e293b;
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 15px;
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+    }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-logo-badge {
+      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      color: white;
+      font-weight: 800;
+      font-size: 13px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      letter-spacing: 0.5px;
+    }
+
+    .brand-text h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+
+    .brand-text p {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .control-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease-in-out;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-green {
+      background: #059669;
+      color: #ffffff;
+      border-color: #10b981;
+      box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25);
+    }
+    .btn-green:hover {
+      background: #10b981;
+    }
+
+    .btn-red {
+      background: #dc2626;
+      color: #ffffff;
+      border-color: #ef4444;
+      box-shadow: 0 2px 8px rgba(239, 68, 68, 0.25);
+    }
+    .btn-red:hover {
+      background: #ef4444;
+    }
+
+    .btn-yellow {
+      background: #d97706;
+      color: #ffffff;
+      border-color: #f59e0b;
+    }
+    .btn-yellow:hover {
+      background: #f59e0b;
+    }
+
+    .btn-outline {
+      background: #1e293b;
+      color: #cbd5e1;
+      border-color: #334155;
+    }
+    .btn-outline:hover {
+      background: #334155;
+      color: #ffffff;
+    }
+
+    .status-hud {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: #1e293b;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1px solid #334155;
+    }
+
+    .hud-indicator {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+
+    .dot.live {
+      background: #10b981;
+      box-shadow: 0 0 10px #10b981;
+      animation: pulse 1.5s infinite;
+    }
+
+    .dot.dead {
+      background: #ef4444;
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.3); opacity: 0.7; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* MAIN WORKSPACE LAYOUT */
+    .app-workspace {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .vici-container {
+      flex: 1;
+      background: #e5e5e5;
+      padding: 16px;
+      overflow-y: auto;
+      color: #000000;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 12px;
+    }
+
+    .side-logs-panel {
+      width: 360px;
+      background: #0f172a;
+      border-left: 2px solid #1e293b;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .side-logs-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #111827;
+    }
+
+    .side-logs-header h3 {
+      font-size: 13px;
+      color: #38bdf8;
+      font-weight: 700;
+    }
+
+    .logs-stream {
+      flex: 1;
+      padding: 12px;
+      overflow-y: auto;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+      font-size: 11px;
+      color: #94a3b8;
+      line-height: 1.5;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .log-item {
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #1e293b;
+      border-left: 3px solid #64748b;
+      word-break: break-word;
+    }
+
+    .log-item.info { border-color: #38bdf8; color: #e2e8f0; }
+    .log-item.success { border-color: #10b981; color: #a7f3d0; background: rgba(6, 78, 59, 0.4); }
+    .log-item.danger { border-color: #ef4444; color: #fca5a5; background: rgba(127, 29, 29, 0.4); }
+    .log-item.dispo { border-color: #eab308; color: #fef08a; background: rgba(113, 63, 18, 0.4); }
+
+    /* REALISTIC VICIDIAL SHELL */
+    .vici-window {
+      background: #fdfaf3;
+      border: 2px solid #666666;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+      border-radius: 2px;
+      max-width: 960px;
+      margin: 0 auto;
+      position: relative;
+    }
+
+    .vici-top-banner {
+      background: #e2725b; /* VICIdial reddish banner */
+      color: #ffffff;
+      padding: 6px 12px;
+      font-weight: bold;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #b22222;
+      font-size: 11px;
+    }
+
+    .vici-top-banner .sys-title {
+      font-size: 14px;
+      letter-spacing: 0.5px;
+    }
+
+    .vici-tabs-bar {
+      background: #ffffff;
+      border-bottom: 1px solid #cccccc;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .vici-status-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* VICIdial Image Signatures */
+    .vici-live-img {
+      height: 30px;
+      width: 109px;
+      display: inline-block;
+      vertical-align: middle;
+      border: 1px solid #333333;
+    }
+
+    .vici-body {
+      display: flex;
+      padding: 10px;
+      gap: 15px;
+      background: #faeed9;
+    }
+
+    .vici-left-controls {
+      width: 150px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .vici-action-btn {
+      display: block;
+      padding: 6px 4px;
+      background: #e0e0e0;
+      border: 1px solid #999999;
+      color: #000000;
+      font-weight: bold;
+      font-size: 10px;
+      text-align: center;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .vici-action-btn:hover {
+      background: #cccccc;
+    }
+
+    /* EXACT VICIDIAL HANGUP CUSTOMER CONTAINER */
+    #HangupControl {
+      background-color: #FFCCFF;
+      display: block;
+      padding: 2px;
+      border: 1px solid #cc99cc;
+    }
+
+    #HangupControl a {
+      display: block;
+      text-decoration: none;
+      text-align: center;
+      background: #ff5555;
+      color: #ffffff;
+      font-weight: bold;
+      font-size: 11px;
+      padding: 7px 4px;
+      border: 1px solid #990000;
+    }
+
+    #HangupControl a:hover {
+      background: #cc0000;
+    }
+
+    .vici-form-area {
+      flex: 1;
+      background: #faeed9;
+    }
+
+    .vici-form-area h4 {
+      font-size: 11px;
+      margin-bottom: 6px;
+      color: #333333;
+      border-bottom: 1px solid #ddccbb;
+      padding-bottom: 2px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 80px 180px 80px 180px;
+      gap: 5px 8px;
+      align-items: center;
+      font-size: 11px;
+    }
+
+    .form-grid label {
+      font-weight: bold;
+      text-align: right;
+      color: #333333;
+    }
+
+    .form-grid input, .form-grid select {
+      padding: 2px 4px;
+      font-size: 11px;
+      border: 1px solid #999999;
+      background: #ffffff;
+      width: 100%;
+    }
+
+    /* THE FAMOUS VICIDIAL GREEN DISPOSITION SCREEN */
+    #DispoSelectContent {
+      display: none;
+      position: absolute;
+      top: 30px;
+      left: 40px;
+      right: 40px;
+      background: #006600; /* Real VICIdial Dark Green */
+      border: 3px solid #00ff00;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.8);
+      z-index: 500;
+      padding: 16px;
+      border-radius: 4px;
+      color: #ffffff;
+    }
+
+    .dispo-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #00ff00;
+      padding-bottom: 8px;
+      margin-bottom: 14px;
+    }
+
+    .dispo-header h2 {
+      font-size: 16px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .dispo-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+    }
+
+    .dispo-table td {
+      padding: 5px;
+      vertical-align: middle;
+    }
+
+    /* EXACT VICIDIAL DISPOSITION LINK SIGNATURE */
+    .dispo-link {
+      display: block;
+      padding: 8px 12px;
+      background: #004400;
+      border: 1px solid #00aa00;
+      color: #ffffff !important;
+      text-decoration: none;
+      font-weight: bold;
+      font-size: 12px;
+      border-radius: 3px;
+      transition: background 0.1s ease;
+    }
+
+    .dispo-link:hover {
+      background: #ffffcc !important;
+      color: #000000 !important;
+    }
+
+    .dispo-hint {
+      margin-top: 14px;
+      font-size: 11px;
+      color: #a3e635;
+      text-align: center;
+      background: rgba(0,0,0,0.3);
+      padding: 6px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOP TEST CONTROLLER BAR -->
+  <header class="top-toolbar">
+    <div class="brand-title">
+      <div class="brand-logo-badge">SMS AI</div>
+      <div class="brand-text">
+        <h1>Dynamic Solutions SMS — VICIdial Call Simulator</h1>
+        <p>Real-time &lt; 50ms Status Hook • Answering Machine (AMD) • Auto-Dispo Engine</p>
+      </div>
+    </div>
+
+    <!-- QUICK TEST ACTIONS -->
+    <div class="control-actions">
+      <button class="btn btn-green" id="btn-call-on" onclick="simulateIncomingCall()">
+        <span>📞</span> Simulate Incoming Call (ON.gif)
+      </button>
+
+      <button class="btn btn-red" id="btn-call-dead" onclick="simulateDeadCall()">
+        <span>🔴</span> Customer Drops Call (DEAD.gif)
+      </button>
+
+      <button class="btn btn-yellow" id="btn-amd-test" onclick="simulateVoicemailAMD()">
+        <span>🤖</span> Test Voicemail (AMD Trigger)
+      </button>
+
+      <button class="btn btn-outline" id="btn-monitor-toggle" onclick="toggleLiveAudioMonitor()" style="border-color: #f59e0b; color: #fbbf24;">
+        <span id="monitor-icon">🔇</span> <span id="monitor-text">Live Audio: Muted (Click to Hear Caller + AI)</span>
+      </button>
+
+      <button class="btn btn-outline" onclick="resetSimulator()">
+        <span>🔄</span> Reset
+      </button>
+    </div>
+
+    <!-- LIVE TELEMETRY HUD -->
+    <div class="status-hud">
+      <div class="hud-indicator">
+        <span class="dot dead" id="call-dot"></span>
+        <span id="call-state-text" style="font-weight: bold; color: #ef4444;">IDLE (DEAD)</span>
+      </div>
+      <div style="color: #64748b;">|</div>
+      <div class="hud-indicator">
+        <span style="color: #94a3b8;">Call Timer:</span>
+        <span id="call-timer" style="font-family: monospace; font-weight: bold; color: #38bdf8;">00:00</span>
+      </div>
+      <div style="color: #64748b;">|</div>
+      <div class="hud-indicator">
+        <span style="color: #94a3b8;">Agent (8765):</span>
+        <span id="agent-hud-badge" style="color: #f59e0b; font-weight: bold;">Connecting...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="app-workspace">
+    <!-- VICIDIAL ACCURATE INTERFACE -->
+    <section class="vici-container">
+      <div class="vici-window">
+        <!-- VICIdial Top Red Header Banner -->
+        <div class="vici-top-banner">
+          <div>
+            <span class="sys-title">VICIdial SCRIPT</span> &nbsp;
+            <span>Logged in as User: 1223 on Phone: SIP/1223 to campaign: DYNAMIC</span>
+          </div>
+          <div>
+            <span id="live-clock">OCT 14 09:49:54 AM</span> &nbsp;|&nbsp;
+            <span>Calls in Queue: 0</span> &nbsp;|&nbsp;
+            <a href="#" style="color:#ffffff; text-decoration:underline;">LOGOUT</a>
+          </div>
+        </div>
+
+        <!-- VICIdial Sub Header Bar (With LiveCall Image) -->
+        <div class="vici-tabs-bar">
+          <div class="vici-status-box">
+            <span style="font-size: 11px; font-weight: bold; color: #333333;">STATUS:</span>
+            <!-- EXACT VICIDIAL DOM ELEMENT MONITORED BY EXTENSION -->
+            <img name="LiveCall" id="LiveCallImg" class="vici-live-img" 
+                 src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='109' height='30'%3E%3Crect width='109' height='30' fill='%23ef4444'/%3E%3Ctext x='12' y='20' font-family='Arial,sans-serif' font-size='12' font-weight='bold' fill='%23ffffff'%3ECALL HUNGUP%3C/text%3E%3C/svg%3E#agc_live_call_DEAD.gif" 
+                 alt="Live Call" border="0" />
+            <span id="channel-name" style="font-size: 11px; color: #555555;">Channel: SIP/Dynamic-000a4194</span>
+          </div>
+
+          <div style="font-size: 11px; color: #666666;">
+            UID: <span id="uid-val">V0131249240045901841</span> &nbsp;|&nbsp;
+            Customer Time: <span id="cust-time">OCT 14 09:49:54 AM</span>
+          </div>
+        </div>
+
+        <!-- VICIdial Body Form & Controls -->
+        <div class="vici-body">
+          <!-- Left Controls Column -->
+          <div class="vici-left-controls">
+            <a href="#" class="vici-action-btn">RECORDING FILE</a>
+            <a href="#" class="vici-action-btn">START RECORDING</a>
+            <a href="#" class="vici-action-btn">WEB FORM</a>
+            <a href="#" class="vici-action-btn">WEB FORM 2</a>
+            <a href="#" class="vici-action-btn">PARK CALL</a>
+            <span id="XferControl"><a href="#" class="vici-action-btn" id="transfer-conf-btn" onclick="ShoWTransferMain('ON','','YES');return false;">🔀 TRANSFER - CONF</a></span>
+
+            <!-- EXACT VICIDIAL HANGUP CUSTOMER ELEMENT -->
+            <span id="HangupControl">
+              <a href="#" id="hangup-anchor" onclick="dialedcall_send_hangup('','','','','YES');return false;">
+                🔴 HANGUP CUSTOMER
+              </a>
+            </span>
+
+            <a href="#" class="vici-action-btn">SEND DTMF</a>
+          </div>
+
+          <!-- Customer Lead Form Area (Dynamic Lead Fields) -->
+          <div class="vici-form-area">
+            <h4>Customer Information (Lead Details)</h4>
+            <form name="vicidial_form" id="vicidial_form" onsubmit="return false;">
+              <div class="form-grid">
+                <label for="title">Title:</label>
+                <input type="text" id="title" name="title" value="Mr.">
+
+                <label for="first_name">First Name:</label>
+                <input type="text" id="first_name" name="first_name" value="Michael">
+
+                <label for="middle_initial">MI:</label>
+                <input type="text" id="middle_initial" name="middle_initial" value="R">
+
+                <label for="last_name">Last Name:</label>
+                <input type="text" id="last_name" name="last_name" value="Anderson">
+
+                <label for="address1">Address 1:</label>
+                <input type="text" id="address1" name="address1" value="742 Evergreen Terrace">
+
+                <label for="address2">Address 2:</label>
+                <input type="text" id="address2" name="address2" value="Suite 4B">
+
+                <label for="city">City:</label>
+                <input type="text" id="city" name="city" value="Calgary">
+
+                <label for="state">State / Prov:</label>
+                <input type="text" id="state" name="state" value="AB">
+
+                <label for="postal_code">Postal Code:</label>
+                <input type="text" id="postal_code" name="postal_code" value="T2P 1J9">
+
+                <label for="vendor_lead_code">Vendor ID:</label>
+                <input type="text" id="vendor_lead_code" name="vendor_lead_code" value="1840740">
+
+                <label for="phone_number">Phone:</label>
+                <input type="text" id="phone_number" name="phone_number" value="7809404375">
+
+                <label for="email">Email:</label>
+                <input type="text" id="email" name="email" value="michael.anderson@shaw.ca">
+              </div>
+
+              <div style="margin-top: 10px;">
+                <label for="comments" style="font-weight: bold; font-size: 11px;">Comments:</label><br>
+                <textarea id="comments" name="comments" rows="2" style="width: 100%; border: 1px solid #999999; font-size: 11px;">Interested in standard home fiber package</textarea>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- THE VICIDIAL GREEN DISPOSITION SCREEN (Exact HTML Structure) -->
+        <div id="DispoSelectContent">
+          <div class="dispo-header">
+            <h2>CALL DISPOSITION — Select Status:</h2>
+            <button onclick="closeDispoModal()" style="background:#003300; border:1px solid #00aa00; color:#fff; font-weight:bold; padding:4px 8px; cursor:pointer;">✕ Close</button>
+          </div>
+
+          <table class="dispo-table">
+            <tr>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('SALE','ADD','YES');return false;">
+                  SALE - Sale Made
+                </a>
+              </td>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('NI','ADD','YES');return false;">
+                  NI - Not Interested
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('A','ADD','YES');return false;">
+                  A - Answering Machine
+                </a>
+              </td>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('N','ADD','YES');return false;">
+                  N - No Answer
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('DEC','ADD','YES');return false;">
+                  DEC - Declined Sale
+                </a>
+              </td>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('DNC','ADD','YES');return false;">
+                  DNC - DO NOT CALL
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('CALLBK','ADD','YES');return false;">
+                  CALLBK - Call Back
+                </a>
+              </td>
+              <td>
+                <a href="#" class="dispo-link" onclick="DispoSelectContent_create('B','ADD','YES');return false;">
+                  B - Busy
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td colspan="2">
+                <a href="#" class="dispo-link" style="color: #60a5fa; font-weight: bold;" onclick="DispoSelectContent_create('XFER','ADD','YES');return false;">
+                  🔀 XFER - Call Transferred
+                </a>
+              </td>
+            </tr>
+          </table>
+
+          <div class="dispo-hint">
+            ⚡ <b>Dynamic Solutions SMS Auto-Dispo:</b> When the Python agent detects voicemail, rejection, or sale, it automatically clicks the corresponding disposition link above.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- REAL-TIME TELEMETRY & EVENT LOG STREAM -->
+    <aside class="side-logs-panel">
+      <div class="side-logs-header">
+        <h3>⚡ Real-Time Diagnostic Feed</h3>
+        <button onclick="clearLogs()" style="background:transparent; border:none; color:#64748b; font-size:11px; cursor:pointer;">Clear</button>
+      </div>
+
+      <div class="logs-stream" id="logs-container">
+        <div class="log-item info">
+          [System Ready] Simulator loaded. Listening on img[name="LiveCall"] and span#HangupControl.
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- SIMULATOR JAVASCRIPT LOGIC -->
+  <script>
+    const ON_GIF_URL = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='109' height='30'%3E%3Crect width='109' height='30' fill='%2310b981'/%3E%3Ctext x='12' y='20' font-family='Arial,sans-serif' font-size='12' font-weight='bold' fill='%23022c22'%3ELIVE CALL ON%3C/text%3E%3C/svg%3E#agc_live_call_ON.gif";
+    const DEAD_GIF_URL = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='109' height='30'%3E%3Crect width='109' height='30' fill='%23ef4444'/%3E%3Ctext x='12' y='20' font-family='Arial,sans-serif' font-size='12' font-weight='bold' fill='%23ffffff'%3ECALL HUNGUP%3C/text%3E%3C/svg%3E#agc_live_call_DEAD.gif";
+
+    const liveImg = document.getElementById("LiveCallImg");
+    const dispoModal = document.getElementById("DispoSelectContent");
+    const logsContainer = document.getElementById("logs-container");
+    const callDot = document.getElementById("call-dot");
+    const callStateText = document.getElementById("call-state-text");
+    const timerDisplay = document.getElementById("call-timer");
+    const agentBadge = document.getElementById("agent-hud-badge");
+
+    let callTimerInterval = null;
+    let secondsElapsed = 0;
+    let callActive = false;
+
+    // Fallback graphics in case external GIF server is inaccessible
+    function drawFallbackGif(imgElement, isOn) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 109;
+      canvas.height = 30;
+      const ctx = canvas.getContext("2d");
+
+      if (isOn) {
+        ctx.fillStyle = "#10b981";
+        ctx.fillRect(0, 0, 109, 30);
+        ctx.fillStyle = "#022c22";
+        ctx.font = "bold 13px Arial";
+        ctx.fillText("LIVE CALL ON", 10, 20);
+      } else {
+        ctx.fillStyle = "#ef4444";
+        ctx.fillRect(0, 0, 109, 30);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 13px Arial";
+        ctx.fillText("CALL HUNGUP", 10, 20);
+      }
+      return canvas.toDataURL("image/png");
+    }
+
+    liveImg.onerror = function() {
+      const isLive = liveImg.src.includes("agc_live_call_ON");
+      this.src = drawFallbackGif(this, isLive);
+    };
+
+    function appendLog(msg, type = "info") {
+      const item = document.createElement("div");
+      item.className = `log-item ${type}`;
+      const time = new Date().toLocaleTimeString() + "." + String(new Date().getMilliseconds()).padStart(3, "0");
+      item.innerHTML = `<b>[${time}]</b> ${msg}`;
+      logsContainer.insertBefore(item, logsContainer.firstChild);
+    }
+
+    function clearLogs() {
+      logsContainer.innerHTML = "";
+      appendLog("Logs cleared.", "info");
+    }
+
+    function updateTimer() {
+      secondsElapsed++;
+      const mins = String(Math.floor(secondsElapsed / 60)).padStart(2, "0");
+      const secs = String(secondsElapsed % 60).padStart(2, "0");
+      timerDisplay.textContent = `${mins}:${secs}`;
+    }
+
+    // 1. SIMULATE INCOMING CALL (Swaps image to agc_live_call_ON.gif)
+    function simulateIncomingCall() {
+      callActive = true;
+      dispoModal.style.display = "none";
+
+      liveImg.src = ON_GIF_URL;
+      callDot.className = "dot live";
+      callStateText.textContent = "CONNECTED (LIVE CALL)";
+      callStateText.style.color = "#10b981";
+
+      secondsElapsed = 0;
+      clearInterval(callTimerInterval);
+      callTimerInterval = setInterval(updateTimer, 1000);
+
+      appendLog("🟢 [VICIdial Event] Status updated: <b>agc_live_call_ON.gif</b> (Connected)", "success");
+      appendLog("🚀 Waiting for Chrome extension & Python agent hook (<50ms)...", "info");
+
+      // Inform local agent directly in case extension isn't loaded
+      fetch("http://127.0.0.1:8765/call_status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "on_call", source: "simulator_direct" })
+      }).catch(() => {});
+    }
+
+    // 2. SIMULATE CUSTOMER DROPS CALL (Swaps image to agc_live_call_DEAD.gif)
+    function simulateDeadCall() {
+      callActive = false;
+      liveImg.src = DEAD_GIF_URL;
+      callDot.className = "dot dead";
+      callStateText.textContent = "CALL DROP (DEAD)";
+      callStateText.style.color = "#ef4444";
+
+      clearInterval(callTimerInterval);
+      appendLog("🔴 [VICIdial Event] Status updated: <b>agc_live_call_DEAD.gif</b> (Call Dropped)", "danger");
+
+      fetch("http://127.0.0.1:8765/call_status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "hangup", source: "simulator_direct" })
+      }).catch(() => {});
+    }
+
+    // 3. EXACT VICIDIAL FUNCTION EXECUTED WHEN HANGUP CUSTOMER IS CLICKED
+    window.dialedcall_send_hangup = function(a, b, c, d, e) {
+      appendLog("🛑 <b>dialedcall_send_hangup()</b> triggered! Closing audio channel and popping green Call Disposition screen...", "danger");
+      simulateDeadCall();
+      dispoModal.style.display = "block";
+      appendLog("📋 Green <b>CALL DISPOSITION</b> modal is now VISIBLE and awaiting selection.", "dispo");
+    };
+
+    // 4. EXACT VICIDIAL FUNCTION EXECUTED WHEN DISPOSITION LINK IS CLICKED
+    window.DispoSelectContent_create = function(dispoCode, add, yes) {
+      appendLog(`✅ <b>DispoSelectContent_create('${dispoCode}', '${add}', '${yes}')</b> EXECUTED!`, "success");
+      appendLog(`🎯 Call successfully categorized as: <b>[${dispoCode}]</b>. Dialer reset for next prospect.`, "success");
+      dispoModal.style.display = "none";
+    };
+
+    function closeDispoModal() {
+      dispoModal.style.display = "none";
+      appendLog("Disposition modal dismissed manually.", "info");
+    }
+
+    // 5. TEST AMD (VOICEMAIL SIMULATION)
+    function simulateVoicemailAMD() {
+      if (!callActive) {
+        simulateIncomingCall();
+      }
+      appendLog("🤖 Simulating prospect answering machine greeting: <i>'Please leave your message after the tone...'</i>", "info");
+      
+      // Send sample voicemail transcript to agent or trigger extension dispo command
+      setTimeout(() => {
+        appendLog("⚡ Answering Machine Detected (AMD) -> Triggering automatic hangup with disposition <b>'A - Answering Machine'</b>", "dispo");
+        window.dialedcall_send_hangup('', '', '', '', 'YES');
+        setTimeout(() => {
+          window.DispoSelectContent_create('A', 'ADD', 'YES');
+        }, 300);
+      }, 700);
+    }
+
+    function updateMonitorBtnUI(muted, deviceName) {
+      const btn = document.getElementById("btn-monitor-toggle");
+      const icon = document.getElementById("monitor-icon");
+      const txt = document.getElementById("monitor-text");
+      if (!btn || !icon || !txt) return;
+      if (muted) {
+        icon.textContent = "🔇";
+        txt.textContent = "Live Audio: Muted (Click to Hear Caller + AI)";
+        btn.style.background = "#1e293b";
+        btn.style.borderColor = "#f59e0b";
+        btn.style.color = "#fbbf24";
+      } else {
+        icon.textContent = "🔊";
+        txt.textContent = `Live Audio: ON (${deviceName || "Caller + AI"})`;
+        btn.style.background = "#059669";
+        btn.style.borderColor = "#10b981";
+        btn.style.color = "#ffffff";
+      }
+    }
+
+    function toggleLiveAudioMonitor() {
+      fetch("http://127.0.0.1:8765/toggle_monitor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      })
+        .then(r => r.json())
+        .then(res => {
+          if (res && typeof res.monitor_muted === "boolean") {
+            updateMonitorBtnUI(res.monitor_muted, res.monitor_device);
+            appendLog(res.monitor_muted
+              ? "🔇 <b>Live Audio Monitor Muted</b> (Silent V8 tunnel mode)"
+              : `🔊 <b>Live Audio Monitor Unmuted</b> — Hearing Caller + AI on <b>${res.monitor_device || "Speakers"}</b>`, "info");
+          }
+        })
+        .catch(() => {});
+    }
+
+    function resetSimulator() {
+      callActive = false;
+      clearInterval(callTimerInterval);
+      secondsElapsed = 0;
+      timerDisplay.textContent = "00:00";
+      dispoModal.style.display = "none";
+      liveImg.src = DEAD_GIF_URL;
+      callDot.className = "dot dead";
+      callStateText.textContent = "IDLE (DEAD)";
+      callStateText.style.color = "#ef4444";
+      appendLog("Simulator reset to initial IDLE state.", "info");
+    }
+
+    // 6. REAL-TIME BIDIRECTIONAL COMMAND LISTENER (POLLS AGENT EVERY 50ms)
+    let lastHandledCmdId = null;
+    let isExecutingCommand = false;
+    function pollAgentCommands() {
+      fetch("http://127.0.0.1:8765/extension_command", { method: "GET" })
+        .then(r => r.json())
+        .then(cmd => {
+          agentBadge.textContent = "ONLINE (8765)";
+          agentBadge.style.color = "#10b981";
+
+          if (!cmd || cmd.action === "none") return;
+          if (cmd.id && cmd.id === lastHandledCmdId) return;
+          if (isExecutingCommand) return;
+
+          isExecutingCommand = true;
+          lastHandledCmdId = cmd.id || `${cmd.action}_${Date.now()}`;
+
+          const action = cmd.action;
+          const dispo = cmd.dispo || "NI";
+          appendLog(`⚡ [Command Received from Agent] Action: <b>'${action}'</b> | Dispo: <b>'${dispo}'</b>`, "dispo");
+
+          if (action === "transfer_closer" || action === "transfer_call" || (action === "hangup_and_dispo" && dispo === "XFER")) {
+            appendLog(`🔀 [Agent Command] Executing Transfer to Local Closer & Dispo XFER...`, "dispo");
+            window.ShoWTransferMain('ON', '', 'YES');
+
+            setTimeout(() => {
+              window.mainxfer_send_redirect('XfeRLOCAL', 'SIP/Dynamic-0008beae', '116.203.107.166', '', '', '', 'YES');
+
+              setTimeout(() => {
+                appendLog(`🎯 Auto-selecting Disposition: <b>XFER</b>`, "success");
+                window.DispoSelectContent_create('XFER', 'ADD', 'YES');
+
+                fetch("http://127.0.0.1:8765/extension_command_ack", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: action, dispo: "XFER", id: lastHandledCmdId })
+                }).catch(() => {});
+
+                isExecutingCommand = false;
+              }, 600);
+            }, 300);
+          } else if (action === "hangup_and_dispo") {
+            appendLog(`🛑 Executing automated Hangup Customer...`, "danger");
+            window.dialedcall_send_hangup('', '', '', '', 'YES');
+
+            // Wait 200ms to let operator see the disposition screen, then auto-select
+            setTimeout(() => {
+              appendLog(`📋 Auto-selecting Disposition: <b>${dispo}</b>`, "success");
+              window.DispoSelectContent_create(dispo, 'ADD', 'YES');
+
+              // Acknowledge command so it is cleared
+              fetch("http://127.0.0.1:8765/extension_command_ack", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "hangup_and_dispo", dispo: dispo, id: lastHandledCmdId })
+              }).catch(() => {});
+
+              isExecutingCommand = false;
+            }, 200);
+          } else if (action === "hangup_only") {
+            window.dialedcall_send_hangup('', '', '', '', 'YES');
+            fetch("http://127.0.0.1:8765/extension_command_ack", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "hangup_only", id: lastHandledCmdId })
+            }).catch(() => {});
+            isExecutingCommand = false;
+          } else if (action === "dispo_only") {
+            window.DispoSelectContent_create(dispo, 'ADD', 'YES');
+            fetch("http://127.0.0.1:8765/extension_command_ack", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "dispo_only", dispo: dispo, id: lastHandledCmdId })
+            }).catch(() => {});
+            isExecutingCommand = false;
+          } else {
+            isExecutingCommand = false;
+          }
+        })
+        .catch(() => {
+          agentBadge.textContent = "OFFLINE (8765)";
+          agentBadge.style.color = "#ef4444";
+        });
+    }
+
+    setInterval(pollAgentCommands, 50);
+    pollAgentCommands();
+  </script>
+</body>
+</html>

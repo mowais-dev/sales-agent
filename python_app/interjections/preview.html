@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sarah AI — 6-Emotion Interjection Soundboard (63 Clips)</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --card-hover: #273549; --border: #334155;
+    --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --green: #22c55e;
+    --warm: #f59e0b; --excited: #ec4899; --curious: #a855f7;
+    --empathy: #06b6d4; --sorry: #f97316; --casual: #10b981;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text); padding: 24px; padding-bottom: 90px;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 1.6rem; }
+  .sub { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; }
+  .tab {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 14px; border-radius: 999px; cursor: pointer; font-weight: 600; font-size: 0.85rem;
+    transition: all 0.15s;
+  }
+  .tab:hover { background: var(--card-hover); }
+  .tab.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+  .search {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 9px 14px; border-radius: 10px; min-width: 220px; font-size: 0.9rem; outline: none;
+  }
+  .search:focus { border-color: var(--accent); }
+  .btn {
+    background: var(--green); color: #052e16; border: none; padding: 9px 16px;
+    border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 0.88rem;
+  }
+  .btn.stop { background: #ef4444; color: #fff; }
+  .btn.secondary { background: #334155; color: #f8fafc; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 14px; cursor: pointer; transition: transform 0.12s, border-color 0.15s, background 0.15s;
+    position: relative; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card:hover { background: var(--card-hover); transform: translateY(-2px); border-color: #475569; }
+  .card.playing { border-color: var(--green); box-shadow: 0 0 0 2px rgba(34,197,94,0.35); background: #16302b; }
+  .card.flagged { border-color: #f59e0b; }
+  .top-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .id-pill { background: #0f172a; color: var(--accent); font-weight: 700; font-size: 0.78rem; padding: 2px 8px; border-radius: 6px; }
+  .emo-pill { font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 6px; color: #0f172a; }
+  .emo-WARM { background: var(--warm); }
+  .emo-EXCITED { background: var(--excited); color: #fff; }
+  .emo-CURIOUS { background: var(--curious); color: #fff; }
+  .emo-EMPATHY { background: var(--empathy); }
+  .emo-SORRY { background: var(--sorry); }
+  .emo-CASUAL { background: var(--casual); }
+  .emo-OTHER { background: #475569; color: #e2e8f0; }
+  .new-pill { background: #22c55e; color: #052e16; font-size: 0.68rem; font-weight: 800; padding: 2px 6px; border-radius: 5px; }
+  .phrase { font-size: 1.08rem; font-weight: 700; line-height: 1.3; }
+  .meta { font-size: 0.78rem; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .flag-btn {
+    background: transparent; border: 1px solid #475569; color: var(--muted); border-radius: 6px;
+    padding: 2px 7px; font-size: 0.72rem; cursor: pointer;
+  }
+  .flag-btn:hover { border-color: #f59e0b; color: #f59e0b; }
+  .card.flagged .flag-btn { background: #f59e0b; color: #0f172a; border-color: #f59e0b; font-weight: 700; }
+  .flag-bar {
+    position: fixed; bottom: 0; left: 0; right: 0; background: #1e293b; border-top: 1px solid var(--border);
+    padding: 12px 24px; display: none; align-items: center; justify-content: space-between; gap: 12px; z-index: 20;
+  }
+  .flag-bar.show { display: flex; }
+  .flag-text { font-size: 0.88rem; color: #fde68a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Sarah AI — Emotional Interjection Soundboard</h1>
+      <div class="sub">Click any card to play instantly. Use the tabs to audition each GPT-Voice emotion pool.</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button id="playAllBtn" class="btn">&#9654; Play All Visible</button>
+      <button id="stopBtn" class="btn stop">&#9632; Stop</button>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="tabs" id="tabs"></div>
+    <input type="text" id="search" class="search" placeholder="Search phrase, ID, file..." />
+  </div>
+
+  <div class="grid" id="grid"></div>
+</div>
+
+<div class="flag-bar" id="flagBar">
+  <div class="flag-text" id="flagText"></div>
+  <div style="display:flex;gap:8px;">
+    <button class="btn" id="copyFlagsBtn">Copy Flagged List</button>
+    <button class="btn secondary" id="clearFlagsBtn">Clear</button>
+  </div>
+</div>
+
+<script>
+const CLIPS = [{"code": "ack_mhm_neutral", "text": "Uh-huh.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "neutral, natural acknowledgment", "file": "ack_mhm_neutral.wav", "id": 1}, {"code": "ack_mhm_warm", "text": "Uh-huh, yeah.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "friendly and warm acknowledgment", "file": "ack_mhm_warm.wav", "id": 2}, {"code": "ack_aha", "text": "Ah, yes.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "understanding something", "file": "ack_aha.wav", "id": 3}, {"code": "ack_ah_okay", "text": "Ah, okay.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "understanding", "file": "ack_ah_okay.wav", "id": 4}, {"code": "ack_right", "text": "Right.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "casual acknowledgment", "file": "ack_right.wav", "id": 5}, {"code": "ack_okay", "text": "Okay.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "friendly acknowledgment", "file": "ack_okay.wav", "id": 6}, {"code": "ack_i_see", "text": "I see...", "category": "A. Acknowledgment", "speed": 0.4, "desc": "expressive acknowledgment", "file": "ack_i_see.wav", "id": 7}, {"code": "ack_got_it", "text": "Got it.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "confident acknowledgment", "file": "ack_got_it.wav", "id": 8}, {"code": "agr_exactly", "text": "Exactly.", "category": "B. Agreement", "speed": 0.42, "desc": "confident agreement", "file": "agr_exactly.wav", "id": 9}, {"code": "agr_absolutely", "text": "Absolutely.", "category": "B. Agreement", "speed": 0.44, "desc": "enthusiastic agreement", "file": "agr_absolutely.wav", "id": 10}, {"code": "agr_sure", "text": "Sure.", "category": "B. Agreement", "speed": 0.42, "desc": "friendly agreement", "file": "agr_sure.wav", "id": 11}, {"code": "agr_definitely", "text": "Definitely.", "category": "B. Agreement", "speed": 0.42, "desc": "confident agreement", "file": "agr_definitely.wav", "id": 12}, {"code": "agr_thats_right", "text": "That's right.", "category": "B. Agreement", "speed": 0.42, "desc": "conversational agreement", "file": "agr_thats_right.wav", "id": 13}, {"code": "agr_of_course", "text": "Of course.", "category": "B. Agreement", "speed": 0.42, "desc": "warm agreement", "file": "agr_of_course.wav", "id": 14}, {"code": "thk_hmm", "text": "Hmm...", "category": "C. Thinking", "speed": 0.38, "desc": "thinking", "file": "thk_hmm.wav", "id": 15}, {"code": "thk_well", "text": "Well...", "category": "C. Thinking", "speed": 0.38, "desc": "considering an answer", "file": "thk_well.wav", "id": 16}, {"code": "thk_let_me_think", "text": "Let me think...", "category": "C. Thinking", "speed": 0.4, "desc": "thoughtful", "file": "thk_let_me_think.wav", "id": 17}, {"code": "thk_lets_see", "text": "Let's see...", "category": "C. Thinking", "speed": 0.4, "desc": "analytical", "file": "thk_lets_see.wav", "id": 18}, {"code": "thk_one_moment", "text": "One moment, please...", "category": "C. Thinking", "speed": 0.4, "desc": "polite and natural", "file": "thk_one_moment.wav", "id": 19}, {"code": "sur_oh", "text": "Oh...", "category": "D. Surprise & Interest", "speed": 0.4, "desc": "mild surprise", "file": "sur_oh.wav", "id": 20}, {"code": "sur_really", "text": "Really?", "category": "D. Surprise & Interest", "speed": 0.42, "desc": "curious interest", "file": "sur_really.wav", "id": 21}, {"code": "sur_oh_wow", "text": "Oh, wow.", "category": "D. Surprise & Interest", "speed": 0.42, "desc": "genuine excitement", "file": "sur_oh_wow.wav", "id": 22}, {"code": "sur_interesting", "text": "Interesting.", "category": "D. Surprise & Interest", "speed": 0.4, "desc": "curious and engaged", "file": "sur_interesting.wav", "id": 23}, {"code": "sur_is_that_so", "text": "Is that so?", "category": "D. Surprise & Interest", "speed": 0.42, "desc": "natural curiosity", "file": "sur_is_that_so.wav", "id": 24}, {"code": "emp_i_understand", "text": "I understand.", "category": "E. Empathy", "speed": 0.4, "desc": "sincere and calm", "file": "emp_i_understand.wav", "id": 25}, {"code": "emp_see_what_you_mean", "text": "I see what you mean.", "category": "E. Empathy", "speed": 0.4, "desc": "understanding", "file": "emp_see_what_you_mean.wav", "id": 26}, {"code": "emp_that_makes_sense", "text": "That makes sense.", "category": "E. Empathy", "speed": 0.4, "desc": "supportive", "file": "emp_that_makes_sense.wav", "id": 27}, {"code": "emp_completely_understand", "text": "I completely understand.", "category": "E. Empathy", "speed": 0.4, "desc": "empathetic", "file": "emp_completely_understand.wav", "id": 28}, {"code": "emp_thats_understandable", "text": "That's understandable.", "category": "E. Empathy", "speed": 0.4, "desc": "reassuring", "file": "emp_thats_understandable.wav", "id": 29}, {"code": "trn_alright", "text": "Alright.", "category": "F. Transitions", "speed": 0.42, "desc": "friendly transition", "file": "trn_alright.wav", "id": 30}, {"code": "trn_so", "text": "So...", "category": "F. Transitions", "speed": 0.38, "desc": "natural continuation", "file": "trn_so.wav", "id": 31}, {"code": "trn_now", "text": "Now...", "category": "F. Transitions", "speed": 0.38, "desc": "introducing next point", "file": "trn_now.wav", "id": 32}, {"code": "trn_anyway", "text": "Anyway...", "category": "F. Transitions", "speed": 0.4, "desc": "transitioning topics", "file": "trn_anyway.wav", "id": 33}, {"code": "trn_move_forward", "text": "Let's move forward.", "category": "F. Transitions", "speed": 0.42, "desc": "confident transition", "file": "trn_move_forward.wav", "id": 34}, {"code": "ack_cool", "text": "Cool...", "category": "A. Acknowledgment", "speed": 0.42, "desc": "casual, warm approval", "file": "ack_cool.wav", "id": 35}, {"code": "ack_awesome", "text": "Awesome.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "enthusiastic approval", "file": "ack_awesome.wav", "id": 36}, {"code": "ack_great", "text": "Great.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "positive acknowledgment", "file": "ack_great.wav", "id": 37}, {"code": "ack_perfect", "text": "Perfect.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "positive confirmation", "file": "ack_perfect.wav", "id": 38}, {"code": "ack_fantastic", "text": "Fantastic.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "warm excitement", "file": "ack_fantastic.wav", "id": 39}, {"code": "ack_sounds_good", "text": "Sounds good.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "casual agreement", "file": "ack_sounds_good.wav", "id": 40}, {"code": "ack_glad_to_hear", "text": "Glad to hear that.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "friendly rapport builder", "file": "ack_glad_to_hear.wav", "id": 41}, {"code": "ack_no_worries", "text": "No worries.", "category": "E. Empathy", "speed": 0.42, "desc": "relaxed reassurance", "file": "ack_no_worries.wav", "id": 42}, {"code": "ack_sure_thing", "text": "Sure thing.", "category": "B. Agreement", "speed": 0.42, "desc": "willing agreement", "file": "ack_sure_thing.wav", "id": 43}, {"code": "ack_gotcha", "text": "Gotcha.", "category": "A. Acknowledgment", "speed": 0.42, "desc": "quick understanding", "file": "ack_gotcha.wav", "id": 44}, {"code": "ack_makes_sense", "text": "Makes sense.", "category": "E. Empathy", "speed": 0.42, "desc": "understanding", "file": "ack_makes_sense.wav", "id": 45}, {"code": "ack_yes", "text": "Yes...", "category": "A. Acknowledgment", "speed": 0.45, "desc": "attentive listening prompt", "file": "ack_yes.wav", "id": 46}, {"code": "ack_go_ahead", "text": "Go ahead.", "category": "A. Acknowledgment", "speed": 0.45, "desc": "encouraging customer to speak", "file": "ack_go_ahead.wav", "id": 47}, {"code": "emo_love_to_hear", "text": "Oh, love to hear that.", "category": "G. Warm Rapport", "speed": 0.66, "desc": "warm friendly rapport", "file": "emo_love_to_hear.wav", "id": 48}, {"code": "emo_aw_awesome", "text": "That's awesome.", "category": "G. Warm Rapport", "speed": 0.66, "desc": "warm cheerful approval", "file": "emo_aw_awesome.wav", "id": 49}, {"code": "emo_nice_choice", "text": "Nice choice.", "category": "H. Excited", "speed": 0.66, "desc": "excited delighted choice", "file": "emo_nice_choice.wav", "id": 50}, {"code": "emo_love_that_one", "text": "I love that one.", "category": "H. Excited", "speed": 0.68, "desc": "enthusiastic approval", "file": "emo_love_that_one.wav", "id": 51}, {"code": "emo_ooh_great_q", "text": "Ooh, great question.", "category": "I. Curious", "speed": 0.66, "desc": "engaged curious reaction", "file": "emo_ooh_great_q.wav", "id": 52}, {"code": "emo_good_question", "text": "Good question.", "category": "I. Curious", "speed": 0.64, "desc": "attentive curious reaction", "file": "emo_good_question.wav", "id": 53}, {"code": "emo_totally_get_it", "text": "Oh, totally get it.", "category": "E. Empathy", "speed": 0.62, "desc": "warm understanding empathy", "file": "emo_totally_get_it.wav", "id": 54}, {"code": "emo_no_worries_all", "text": "No worries at all.", "category": "E. Empathy", "speed": 0.64, "desc": "relaxed warm reassurance", "file": "emo_no_worries_all.wav", "id": 55}, {"code": "emo_totally_hear_you", "text": "I totally hear you.", "category": "E. Empathy", "speed": 0.62, "desc": "deep sincere empathy", "file": "emo_totally_hear_you.wav", "id": 56}, {"code": "emo_fair_enough", "text": "Fair enough.", "category": "E. Empathy", "speed": 0.62, "desc": "calm respectful empathy", "file": "emo_fair_enough.wav", "id": 57}, {"code": "emo_my_apologies", "text": "Oh, my apologies.", "category": "J. Clarification", "speed": 0.62, "desc": "polite warm apology", "file": "emo_my_apologies.wav", "id": 58}, {"code": "emo_ah_gotcha", "text": "Ah, gotcha.", "category": "J. Clarification", "speed": 0.64, "desc": "friendly realization", "file": "emo_ah_gotcha.wav", "id": 59}, {"code": "emo_right_of_course", "text": "Oh, right, of course.", "category": "J. Clarification", "speed": 0.64, "desc": "warm polite clarification", "file": "emo_right_of_course.wav", "id": 60}, {"code": "emo_oh_really", "text": "Oh, really?", "category": "D. Surprise & Interest", "speed": 0.64, "desc": "curious warm surprise", "file": "emo_oh_really.wav", "id": 61}, {"code": "emo_oh_for_sure", "text": "Oh, for sure.", "category": "K. Casual Warm", "speed": 0.66, "desc": "warm casual agreement", "file": "emo_oh_for_sure.wav", "id": 62}, {"code": "emo_totally", "text": "Totally.", "category": "K. Casual Warm", "speed": 0.64, "desc": "friendly modern agreement", "file": "emo_totally.wav", "id": 63}];
+const EMOTION_POOLS = {"WARM": ["48", "41", "49"], "EXCITED": ["50", "51", "36", "39", "38", "37"], "CURIOUS": ["52", "53", "18", "10", "23"], "EMPATHY": ["54", "55", "56", "57", "25", "45"], "SORRY": ["58", "59", "60", "4"], "CASUAL": ["62", "63", "40", "8", "35", "30"]};
+
+const ID_TO_EMOTION = {};
+for (const [emo, ids] of Object.entries(EMOTION_POOLS)) {
+  for (const id of ids) ID_TO_EMOTION[String(id)] = emo;
+}
+CLIPS.forEach(c => {
+  c.emotion = ID_TO_EMOTION[String(c.id)] || 'OTHER';
+  c.isNew = Number(c.id) >= 48;
+});
+
+const TABS = [
+  { key: 'NEW',     label: 'New Emotional (16)' },
+  { key: 'WARM',    label: 'WARM (3)' },
+  { key: 'EXCITED', label: 'EXCITED (6)' },
+  { key: 'CURIOUS', label: 'CURIOUS (5)' },
+  { key: 'EMPATHY', label: 'EMPATHY (6)' },
+  { key: 'SORRY',   label: 'SORRY (4)' },
+  { key: 'CASUAL',  label: 'CASUAL (6)' },
+  { key: 'ALL',     label: 'All Clips (' + CLIPS.length + ')' },
+];
+
+let activeTab = 'NEW';
+let currentAudio = null;
+let playingId = null;
+let playQueue = [];
+let queueTimer = null;
+const flagged = new Set();
+
+function getVisible() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  return CLIPS.filter(c => {
+    if (activeTab === 'NEW' && !c.isNew) return false;
+    if (activeTab !== 'ALL' && activeTab !== 'NEW' && c.emotion !== activeTab) return false;
+    if (q) {
+      const hay = (c.id + ' ' + c.text + ' ' + c.file + ' ' + c.emotion + ' ' + (c.desc || '')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function stopPlayback() {
+  playQueue = [];
+  if (queueTimer) { clearTimeout(queueTimer); queueTimer = null; }
+  if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio = null; }
+  playingId = null;
+  document.querySelectorAll('.card.playing').forEach(el => el.classList.remove('playing'));
+}
+
+function playClip(clip, onDone) {
+  if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  document.querySelectorAll('.card.playing').forEach(el => el.classList.remove('playing'));
+  const card = document.querySelector(`.card[data-id="${clip.id}"]`);
+  if (card) card.classList.add('playing');
+  playingId = clip.id;
+  const audio = new Audio(clip.file);
+  currentAudio = audio;
+  audio.onended = () => {
+    if (card) card.classList.remove('playing');
+    playingId = null;
+    if (onDone) onDone();
+  };
+  audio.onerror = () => {
+    if (card) card.classList.remove('playing');
+    playingId = null;
+    if (onDone) onDone();
+  };
+  audio.play().catch(() => { if (onDone) onDone(); });
+}
+
+function playNextInQueue() {
+  if (!playQueue.length) return;
+  const next = playQueue.shift();
+  playClip(next, () => {
+    if (playQueue.length) queueTimer = setTimeout(playNextInQueue, 450);
+  });
+}
+
+function updateFlagBar() {
+  const bar = document.getElementById('flagBar');
+  const txt = document.getElementById('flagText');
+  if (!flagged.size) { bar.classList.remove('show'); return; }
+  bar.classList.add('show');
+  const items = Array.from(flagged).map(id => {
+    const c = CLIPS.find(x => x.id === id);
+    return `[${c.id}] "${c.text}"`;
+  });
+  txt.textContent = 'Flagged (' + items.length + '): ' + items.join(' | ');
+}
+
+function renderTabs() {
+  const el = document.getElementById('tabs');
+  el.innerHTML = '';
+  TABS.forEach(t => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (activeTab === t.key ? ' active' : '');
+    b.textContent = t.label;
+    b.onclick = () => { activeTab = t.key; renderTabs(); renderGrid(); };
+    el.appendChild(b);
+  });
+}
+
+function renderGrid() {
+  const grid = document.getElementById('grid');
+  const visible = getVisible();
+  grid.innerHTML = '';
+  visible.forEach(c => {
+    const card = document.createElement('div');
+    card.className = 'card' + (playingId === c.id ? ' playing' : '') + (flagged.has(c.id) ? ' flagged' : '');
+    card.dataset.id = c.id;
+    card.innerHTML = `
+      <div class="top-row">
+        <div class="badges">
+          <span class="id-pill">#${c.id}</span>
+          <span class="emo-pill emo-${c.emotion}">${c.emotion === 'OTHER' ? c.category : '[' + c.emotion + ']'}</span>
+          ${c.isNew ? '<span class="new-pill">NEW</span>' : ''}
+        </div>
+        <button class="flag-btn" title="Flag clip to redo">${flagged.has(c.id) ? 'Flagged' : 'Flag'}</button>
+      </div>
+      <div class="phrase">"${c.text}"</div>
+      <div class="meta"><span>${c.file}</span><span>${c.desc || ''}</span></div>
+    `;
+    card.querySelector('.flag-btn').onclick = (e) => {
+      e.stopPropagation();
+      if (flagged.has(c.id)) flagged.delete(c.id); else flagged.add(c.id);
+      renderGrid();
+      updateFlagBar();
+    };
+    card.onclick = () => { stopPlayback(); playClip(c); };
+    grid.appendChild(card);
+  });
+}
+
+document.getElementById('search').addEventListener('input', renderGrid);
+document.getElementById('playAllBtn').onclick = () => {
+  stopPlayback();
+  playQueue = [...getVisible()];
+  playNextInQueue();
+};
+document.getElementById('stopBtn').onclick = stopPlayback;
+document.getElementById('copyFlagsBtn').onclick = () => {
+  const items = Array.from(flagged).map(id => {
+    const c = CLIPS.find(x => x.id === id);
+    return `Redo [${c.id}] "${c.text}" (${c.file})`;
+  }).join('\n');
+  navigator.clipboard.writeText(items);
+  document.getElementById('copyFlagsBtn').textContent = 'Copied!';
+  setTimeout(() => document.getElementById('copyFlagsBtn').textContent = 'Copy Flagged List', 1500);
+};
+document.getElementById('clearFlagsBtn').onclick = () => { flagged.clear(); renderGrid(); updateFlagBar(); };
+
+renderTabs();
+renderGrid();
+</script>
+</body>
+</html>

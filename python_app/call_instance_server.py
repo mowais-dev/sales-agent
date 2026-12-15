@@ -1,0 +1,1421 @@
+"""
+Call Instance Engine - Server-Side Conversational State & Audio Pipeline
+Runs on RunPod GPU (Port 8005)
+Co-locates:
+- Faster-Whisper (large-v3-turbo on CUDA) with VAD filter for clean STT
+- Full Rogers Sales Script with Turn 1 Pitch Delivery
+- In-Memory Call Session State & Prefix Caching
+- Local vLLM (Port 8000) for 57ms TTFT
+- Interjection Audio Cache (34 clips in Server RAM) for 0ms audio dispatch
+- Local F5-TTS (Port 8004) for 175ms synthesis
+"""
+
+import os
+import sys
+import io
+import time
+import json
+import re
+import random
+import asyncio
+from typing import Optional, Dict, Any, List
+import numpy as np
+import soundfile as sf
+import httpx
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+import uvicorn
+
+# Add current workspace to path
+sys.path.insert(0, "/workspace")
+
+# --- Integrated Interjection Manager (34 Voice Clips in Server RAM) ---
+INTERJECTIONS_DIR = "/workspace/interjections" if os.path.exists("/workspace/interjections") else os.path.join(os.path.dirname(__file__), "interjections")
+
+def _resample(audio, orig_sr, target_sr):
+    if orig_sr == target_sr or audio is None or len(audio) == 0:
+        return audio
+    try:
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(int(orig_sr), int(target_sr))
+        up = int(target_sr) // g
+        down = int(orig_sr) // g
+        return resample_poly(audio, up, down).astype(np.float32)
+    except Exception:
+        new_len = int(len(audio) * target_sr / orig_sr)
+        return np.interp(np.linspace(0, len(audio), new_len), np.arange(len(audio)), audio).astype(np.float32)
+
+class InterjectionManager:
+    def __init__(self, interjections_dir=INTERJECTIONS_DIR):
+        self.interjections_dir = interjections_dir
+        self.clips = {}          # tag.upper() -> clip dict
+        self.clips_by_id = {}    # int_id / str_id -> clip dict
+        self.tags_by_category = {}
+        self.all_tags = []
+        self._resampled_cache = {} # (clip_id, target_sr) -> audio_np
+        self._load_clips()
+
+    def _load_clips(self):
+        manifest_file = os.path.join(self.interjections_dir, "manifest.json")
+        if not os.path.exists(manifest_file):
+            print(f"⚠️ [InterjectionManager] Manifest not found at: {manifest_file}", flush=True)
+            return
+
+        try:
+            with open(manifest_file, "r", encoding="utf-8") as f:
+                items = json.load(f)
+
+            for item in items:
+                clip_id = item.get("id")
+                code = item.get("code", "").strip().upper()
+                filename = item.get("file", "")
+                text = item.get("text", "")
+                cat = item.get("category", "")
+                desc = item.get("desc", "")
+
+                wav_path = os.path.join(self.interjections_dir, filename)
+                if os.path.exists(wav_path):
+                    try:
+                        data, sr = sf.read(wav_path, dtype="float32")
+                        if len(data.shape) > 1:
+                            data = data.mean(axis=1)
+                        clip_dict = {
+                            "id": clip_id,
+                            "code": code,
+                            "audio": data,
+                            "sr": sr,
+                            "text": text,
+                            "desc": desc,
+                            "category": cat
+                        }
+                        self.clips[code] = clip_dict
+                        if clip_id is not None:
+                            self.clips_by_id[int(clip_id)] = clip_dict
+                            self.clips_by_id[str(clip_id)] = clip_dict
+                        self.tags_by_category.setdefault(cat, []).append(code)
+                        self.all_tags.append(code)
+                    except Exception as e:
+                        print(f"⚠️ [InterjectionManager] Error loading {wav_path}: {e}", flush=True)
+
+            print(f"✅ [InterjectionManager] Loaded {len(self.clips)} interjection clips into RAM (Numbered 1 to {len(self.clips)}).", flush=True)
+        except Exception as e:
+            print(f"⚠️ [InterjectionManager] Manifest read error: {e}", flush=True)
+
+    def get_clip(self, id_or_tag, target_sr=None):
+        if id_or_tag is None:
+            return None
+        t = str(id_or_tag).strip().upper().replace("[", "").replace("]", "")
+        clip = None
+        if t in self.clips_by_id:
+            clip = self.clips_by_id[t]
+        elif t.isdigit() and int(t) in self.clips_by_id:
+            clip = self.clips_by_id[int(t)]
+        elif t in self.clips:
+            clip = self.clips[t]
+
+        if clip:
+            audio = clip["audio"]
+            sr = clip["sr"]
+            text = clip["text"]
+            if target_sr and int(target_sr) != int(sr):
+                cache_key = (clip.get("id") or clip["code"], int(target_sr))
+                if cache_key in self._resampled_cache:
+                    audio = self._resampled_cache[cache_key]
+                else:
+                    audio = _resample(audio, sr, target_sr)
+                    self._resampled_cache[cache_key] = audio
+                sr = int(target_sr)
+            return audio, sr, text
+        return None
+
+GLOBAL_INTERJECTIONS = InterjectionManager()
+
+try:
+    from faster_whisper import WhisperModel
+except Exception as e:
+    print(f"Warning loading faster_whisper: {e}")
+    WhisperModel = None
+
+app = FastAPI(title="Call Instance Server Engine")
+
+WHISPER_MODEL = None
+VLLM_URL = "http://127.0.0.1:8000/v1/chat/completions"
+F5_TTS_URL = "http://127.0.0.1:8004/tts"
+
+_VLLM_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+_F5_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+_F5_SEMAPHORE: Optional[asyncio.Semaphore] = None
+
+def get_f5_semaphore() -> asyncio.Semaphore:
+    global _F5_SEMAPHORE
+    if _F5_SEMAPHORE is None:
+        _F5_SEMAPHORE = asyncio.Semaphore(1)
+    return _F5_SEMAPHORE
+
+def get_vllm_client() -> httpx.AsyncClient:
+    global _VLLM_HTTP_CLIENT
+    if _VLLM_HTTP_CLIENT is None or _VLLM_HTTP_CLIENT.is_closed:
+        _VLLM_HTTP_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(25.0, connect=5.0),
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=32)
+        )
+    return _VLLM_HTTP_CLIENT
+
+def get_f5_client() -> httpx.AsyncClient:
+    global _F5_HTTP_CLIENT
+    if _F5_HTTP_CLIENT is None or _F5_HTTP_CLIENT.is_closed:
+        _F5_HTTP_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, connect=5.0),
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=32)
+        )
+    return _F5_HTTP_CLIENT
+
+TELECOM_INITIAL_PROMPT = (
+    "Live phone call with Rogers, Rogers Communications, Fido, Telus, Koodo, Bell, and Virgin Plus promotions. "
+    "New cell phone or cell device offered: Apple iPhone 18 Pro, iPhone 18 Pro Max, iPhone 17 Pro, iPhone 17 Pro Max, "
+    "Samsung Galaxy S26 Ultra, Samsung Galaxy S25 Ultra, Google Pixel 11 Pro XL, Google Pixel 10 Pro XL. "
+    "Colors: Burgundy, Glacier, Silver, Black, Cosmic Orange, Deep Blue, "
+    "Cobalt Violet, Sky Blue, White, Titanium Silver Blue, Titanium White Silver, Titanium Gray, Titanium Black, "
+    "Obsidian, Canyon, Olive, Fog, Moonstone, Jade, Porcelain. "
+    "Plan 5G Plus Unlimited: unlimited talk and text, unlimited calling and texting, unlimited text messages in Canada, USA, North America, and Mexico, "
+    "1000 international minutes, 150 GB, 150 gigs of data for 20 dollars plan or 50 dollars a month with zero down, "
+    "storage options, which storage, 256 GB, 512 GB for 35 or 55 dollars, 1 TB for 40 or 60 dollars, caller ID, mobile screen, callback."
+)
+
+def get_whisper():
+    global WHISPER_MODEL
+    if WHISPER_MODEL is None and WhisperModel is not None:
+        print("⚡ Loading Faster-Whisper (large-v2) on CUDA FP16 with VAD (5/5 Accent Mode)...", flush=True)
+        WHISPER_MODEL = WhisperModel("large-v2", device="cuda", compute_type="float16")
+        # Warm up CUDA kernel immediately so Call #1 Turn #1 has zero cold-start delay
+        try:
+            _ = list(WHISPER_MODEL.transcribe(np.zeros(8000, dtype=np.float32), beam_size=1, language="en")[0])
+        except Exception:
+            pass
+        print("✓ Faster-Whisper (large-v2) Ready & Warmed on CUDA!", flush=True)
+    return WHISPER_MODEL
+
+@app.on_event("startup")
+async def _preload_whisper_on_startup():
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, get_whisper)
+
+ALL_FILLER_PHRASES = sorted([
+    "oh love to hear that", "love to hear that", "that's great to hear", "thats great to hear",
+    "aw awesome", "oh nice choice", "nice choice",
+    "ooh i love that one", "i love that one", "ooh great question", "good question",
+    "oh totally get it", "totally get it", "no worries at all", "no problem at all", "no problem",
+    "i totally hear you", "my apologies for any confusion",
+    "oh my apologies", "my apologies", "ah gotcha", "oh right of course", "oh really",
+    "oh for sure", "for sure", "totally", "oh wow",
+    "that's awesome", "thats awesome", "awesome", "cool", "great to hear that", "great to hear",
+    "great choice", "great pick", "great", "perfect",
+    "fantastic", "sounds good", "glad to hear that", "glad to hear", "no worries", "sure thing",
+    "gotcha", "makes sense", "ah yes", "i understand", "sure",
+    "let's see", "lets see", "right", "alright", "got it", "fair enough", "i hear you",
+    "great question", "absolutely", "of course", "definitely", "so", "here's the thing",
+    "heres the thing", "by the way", "i see", "uh-huh", "uh huh",
+    "i completely get it", "exactly"
+], key=len, reverse=True)
+
+EMOTION_POOLS = {
+    "WARM":    ["48", "41", "49"],                       # Oh love to hear that, Glad to hear that, Aw awesome
+    "EXCITED": ["50", "51", "36", "39", "38", "37"],     # Oh nice choice, Ooh I love that one, Awesome, Fantastic, Perfect, Great
+    "CURIOUS": ["52", "53", "18", "23"],                 # Ooh great question, Good question, Let's see..., Interesting (NO [10] Absolutely)
+    "EMPATHY": ["54", "55", "56", "57", "25", "45"],     # Oh totally get it, No worries at all, I totally hear you, Fair enough, I understand, Makes sense
+    "SORRY":   ["58", "59", "60", "4"],                  # Oh my apologies, Ah gotcha, Oh right of course, Ah okay
+    "CASUAL":  ["62", "63", "40", "8", "35", "30"]       # Oh for sure, Totally, Sounds good, Got it, Cool..., Alright
+}
+
+INTERJECTION_ALTERNATIVES = {
+    "39": ["50", "51", "36", "37", "38"],
+    "36": ["50", "51", "39", "37", "38"],
+    "37": ["50", "51", "36", "39", "38"],
+    "38": ["50", "51", "37", "36", "39"],
+    "35": ["62", "63", "40", "37", "38"],
+    "30": ["8", "62", "40", "45", "11"],
+    "8":  ["62", "63", "40", "30", "11"],
+    "10": ["52", "53", "62", "8", "11"],
+    "11": ["62", "63", "8", "10", "30"],
+    "40": ["62", "63", "30", "8", "38"],
+    "25": ["54", "55", "56", "57", "45"],
+    "45": ["54", "55", "56", "57", "25"],
+}
+
+SKEPTICAL_KEYWORDS = (
+    "why ", "scam", "fake", "fraud", "can't see", "cant see", "cannot see",
+    "screen", "caller id", "not showing", "isn't showing", "unknown number",
+    "private number", "where did you get", "where from you get", "don't trust",
+    "dont trust", "already have", "not interested", "too good to be true",
+    "don't have time", "dont have time", "don't have a time", "no time",
+    "working", "busy", "driving", "remove my number", "stop calling"
+)
+CORRECTION_KEYWORDS = (
+    "i just told", "i already told", "i already said", "i am saying", "i'm saying",
+    "im saying", "i tell you", "listen to me", "no i said", "i said "
+)
+ENTHUSIASTIC_TAGS = {"WARM", "EXCITED", "35", "36", "37", "38", "39", "41", "48", "49", "50", "51"}
+
+def rotate_interjection(chosen_tag: str, recent_tags, user_text: str = "") -> str:
+    """GPT-Voice Emotion Resolver + Tone Guard + 4-Turn Anti-Repetition for 0ms RAM interjections."""
+    if not chosen_tag:
+        return chosen_tag
+    t = str(chosen_tag).strip().upper()
+    recent_list = [str(x) for x in (recent_tags if isinstance(recent_tags, list) else ([recent_tags] if recent_tags else []))]
+    u_low = (user_text or "").lower()
+
+    # 1. Caller correction guard -> Warm Apology / Clarification
+    if any(k in u_low for k in CORRECTION_KEYWORDS):
+        pool = EMOTION_POOLS["SORRY"]
+        cands = [c for c in pool if c not in recent_list[-4:]] or pool
+        picked = random.choice(cands)
+        print(f"🎭 [Emotion Guard: SORRY]: Caller clarified/repeated -> [{picked}]", flush=True)
+        return picked
+
+    # 2. Skeptical / Busy / Objection guard -> NEVER use enthusiastic clips
+    if t in ENTHUSIASTIC_TAGS and any(k in u_low for k in SKEPTICAL_KEYWORDS):
+        pool = EMOTION_POOLS["EMPATHY"]
+        cands = [c for c in pool if c not in recent_list[-4:]] or pool
+        picked = random.choice(cands)
+        print(f"🛡️ [Emotion Guard: EMPATHY]: Swapped [{t}] -> empathetic [{picked}]", flush=True)
+        return picked
+
+    # 3. Map semantic Emotion Tag (WARM/EXCITED/CURIOUS/EMPATHY/SORRY/CASUAL) -> fresh clip from RAM pool
+    if t in EMOTION_POOLS:
+        pool = EMOTION_POOLS[t]
+        cands = [c for c in pool if c not in recent_list[-4:]] or [c for c in pool if c != (recent_list[-1] if recent_list else "")] or pool
+        picked = random.choice(cands)
+        print(f"🎭 [Emotion '{t}'] -> Clip [{picked}]", flush=True)
+        return picked
+
+    # 4. Legacy numeric ID anti-repetition (checks last 4 turns)
+    if t in recent_list[-4:] and t in INTERJECTION_ALTERNATIVES:
+        alts = [a for a in INTERJECTION_ALTERNATIVES[t] if a not in recent_list[-4:]] or INTERJECTION_ALTERNATIVES[t]
+        new_tag = random.choice(alts)
+        print(f"🔄 [Anti-Repetition]: Swapped repeated [{t}] to [{new_tag}]", flush=True)
+        return new_tag
+    return t
+
+def classify_instant_emotion(user_text: str) -> Optional[str]:
+    """
+    0ms Pre-LLM emotion classifier so RAM voice reactions dispatch at t=0.2ms
+    in parallel with vLLM prefill instead of waiting 250-500ms for token 1!
+    Returns None on ambiguous or hangup/exit turns so the LLM decides cleanly.
+    """
+    if not user_text:
+        return None
+    u = re.sub(r"[^a-zA-Z0-9\s'?]", " ", user_text.lower())
+    u = re.sub(r"\s+", " ", u).strip()
+
+    # Never pre-dispatch on hard hangup / goodbye / callback-time exits
+    exit_phrases = (
+        "not interested", "remove my number", "stop calling", "don't call", "dont call",
+        "no one", "nobody", "only one line", "just me", "goodbye", "bye",
+        "call me at", "call me back at", "call back at", "pm", "am", "tomorrow", "driving"
+    )
+    if any(p in u for p in exit_phrases):
+        return None
+
+    if any(k in u for k in CORRECTION_KEYWORDS):
+        return "SORRY"
+    if any(k in u for k in SKEPTICAL_KEYWORDS):
+        return "EMPATHY"
+
+    greeting_markers = (
+        "i'm fine", "i am fine", "im fine", "doing good", "doing well", "doing great",
+        "doing awesome", "pretty good", "not bad", "good how are you", "fine how are you",
+        "fine thank you", "good thank you", "good thanks", "fine thanks"
+    )
+    if any(g in u for g in greeting_markers):
+        return "WARM"
+
+    if "?" in user_text or any(w in u for w in (
+        "which ", "what ", "how ", "do you ", "can i ", "where ", "when ", "is there ",
+        "are there ", "tell me ", "offers", "brands", "colors", "storage", "512", "1 tb"
+    )):
+        return "CURIOUS"
+
+    choice_or_agree = (
+        "iphone", "apple", "samsung", "galaxy", "pixel", "google",
+        "burgundy", "glacier", "silver", "black", "cosmic orange", "deep blue",
+        "cobalt", "sky blue", "white", "obsidian", "canyon", "olive", "fog",
+        "moonstone", "jade", "porcelain", "titanium",
+        "i am ready", "i'm ready", "im ready", "ready for this", "proceed",
+        "go ahead", "sounds good", "looking fine", "yes", "yeah", "sure"
+    )
+    if any(c in u for c in choice_or_agree):
+        return "EXCITED"
+
+    return None
+
+TEXT_TO_INTERJECTION_MAP = [
+    ("oh love to hear that", "48"),
+    ("love to hear that", "48"),
+    ("that's great to hear", "48"),
+    ("thats great to hear", "48"),
+    ("aw awesome", "49"),
+    ("oh nice choice", "50"),
+    ("nice choice", "50"),
+    ("ooh i love that one", "51"),
+    ("i love that one", "51"),
+    ("ooh great question", "52"),
+    ("great question", "52"),
+    ("good question", "53"),
+    ("oh totally get it", "54"),
+    ("totally get it", "54"),
+    ("no worries at all", "55"),
+    ("no problem at all", "55"),
+    ("no problem", "55"),
+    ("i totally hear you", "56"),
+    ("fair enough", "57"),
+    ("my apologies for any confusion", "58"),
+    ("oh my apologies", "58"),
+    ("my apologies", "58"),
+    ("ah gotcha", "59"),
+    ("oh right of course", "60"),
+    ("oh really", "61"),
+    ("oh for sure", "62"),
+    ("totally", "63"),
+    ("cool", "35"),
+    ("awesome", "36"),
+    ("great to hear that", "41"),
+    ("great to hear", "41"),
+    ("great choice", "50"),
+    ("great pick", "50"),
+    ("great", "37"),
+    ("perfect", "38"),
+    ("fantastic", "39"),
+    ("sounds good", "40"),
+    ("glad to hear that", "41"),
+    ("glad to hear", "41"),
+    ("no worries", "55"),
+    ("sure thing", "43"),
+    ("gotcha", "59"),
+    ("makes sense", "45"),
+    ("alright", "30"),
+    ("got it", "8"),
+    ("sure", "11"),
+    ("exactly", "9"),
+    ("absolutely", "10"),
+    ("i understand", "25"),
+    ("definitely", "12"),
+    ("that makes sense", "27"),
+    ("i see", "7"),
+]
+
+CLAUSE_VERB_FILLERS = {
+    "i understand", "makes sense", "that makes sense", "got it", "i see",
+    "i hear you", "i completely get it", "glad to hear", "glad to hear that",
+    "great to hear", "great to hear that", "that's great to hear", "thats great to hear",
+    "love to hear that", "oh love to hear that"
+}
+
+def strip_filler_words(text: str, clip_text: str = None) -> str:
+    """Strips any leading filler phrases (longest-first) so F5-TTS NEVER synthesizes interjection words."""
+    t = text.strip()
+    norm_t = re.sub(r'[^\w\s]', '', t).strip().lower()
+    for filler in ALL_FILLER_PHRASES:
+        if norm_t == filler:
+            return ""
+        if norm_t.startswith(filler + " ") or norm_t.startswith(filler):
+            w_count = len(filler.split())
+            orig_words = t.split()
+            if len(orig_words) >= w_count:
+                prefix_raw = " ".join(orig_words[:w_count])
+                test_match = re.sub(r'[^\w\s]', '', prefix_raw).strip().lower()
+                if test_match == filler:
+                    # Never strip verb fillers like "I understand" when they lead directly into a clause ("I understand you're...")
+                    if filler in CLAUSE_VERB_FILLERS and not re.search(r'[.,!?:;]$', prefix_raw):
+                        continue
+                    t = " ".join(orig_words[w_count:]).lstrip(' ,.!?')
+                    norm_t = re.sub(r'[^\w\s]', '', t).strip().lower()
+
+    if clip_text and t:
+        c_clean = re.sub(r'[^\w\s]', '', clip_text).strip().lower()
+        t_clean = re.sub(r'[^\w\s]', '', t).strip().lower()
+        if t_clean == c_clean:
+            return ""
+        if t_clean.startswith(c_clean):
+            words_count = len(c_clean.split())
+            orig_words = t.split()
+            if len(orig_words) >= words_count:
+                prefix_raw = " ".join(orig_words[:words_count])
+                if not (c_clean in CLAUSE_VERB_FILLERS and not re.search(r'[.,!?:;]$', prefix_raw)):
+                    t = " ".join(orig_words[words_count:]).lstrip(' ,.!?')
+    return t.strip()
+
+def is_speaker_echo(transcribed_text: str, greeting_text: str = None, last_bot_text: str = None) -> bool:
+    """Detects if Whisper transcribed Sarah's own speech leaked from telephone sidetone, loopback, or speakers."""
+    if not transcribed_text:
+        return False
+    t_clean = re.sub(r'[^a-zA-Z0-9\s]', '', transcribed_text.lower()).strip()
+    t_words = t_clean.split()
+    if not t_words:
+        return False
+
+    # True bot self-identity statements (only when the speaker asserts THEY are Sarah/Hina or pitches full sentences)
+    bot_self_identities = [
+        "this is hina", "my name is hina", "this is sarah", "my name is sarah",
+        "the reason for my call is that rogers is offering",
+        "the reason for my call is rogers exclusive",
+        "exclusive loyalty promotion a brand new cell phone",
+        "connect your line to our senior specialist to finalize"
+    ]
+    for self_phrase in bot_self_identities:
+        if self_phrase in t_clean:
+            return True
+
+    # Check for direct verbatim echo of greeting (must be at least 7 words and directly contained in the greeting)
+    if greeting_text and len(t_words) >= 7:
+        g_clean = re.sub(r'[^a-zA-Z0-9\s]', '', greeting_text.lower()).strip()
+        if t_clean in g_clean or g_clean in t_clean:
+            return True
+
+    # Check for verbatim echo of Sarah's immediately preceding turn (e.g. "So who is your current provider?")
+    # Protect real device/color choices from ever being suppressed unless >= 6 contiguous words match
+    if last_bot_text:
+        lb_clean = re.sub(r'[^a-zA-Z0-9\s]', '', last_bot_text.lower()).strip()
+        t_core = re.sub(r'^(?:so|uh|um|and|well|ok|okay)\s+', '', t_clean).strip()
+        core_words = t_core.split()
+        device_or_color_words = (
+            "iphone", "apple", "samsung", "galaxy", "pixel", "google", "pro", "ultra",
+            "burgundy", "glacier", "silver", "black", "cosmic", "orange", "deep blue",
+            "cobalt", "violet", "sky blue", "white", "titanium", "obsidian", "canyon",
+            "olive", "fog", "moonstone", "jade", "porcelain", "512", "1 tb", "plan only"
+        )
+        has_choice = any(w in t_core for w in device_or_color_words)
+        min_echo_words = 7 if has_choice else 4
+        if len(core_words) >= min_echo_words and t_core in lb_clean:
+            return True
+
+    return False
+
+def is_answering_machine(text: str) -> bool:
+    """Detects if incoming speech is an automated voicemail, answering machine, or operator intercept."""
+    if not text:
+        return False
+    t = text.lower().strip()
+    am_signatures = [
+        # Operator intercept & busy / unavailable recordings
+        "try later", "try again later", "please try later", "please try again", "try calling later",
+        "not answering", "is not answering", "not available to answer", "party is not answering",
+        "busy at the moment", "line is busy", "is busy", "currently busy",
+        "cannot be reached", "is not reachable", "switched off", "out of coverage", "power off",
+        "subscriber", "the person you are calling", "party you are calling",
+        "call failed", "unallocated number", "disconnected", "no longer in service",
+        "system message", "automated system", "automated operator",
+
+        # Carrier Call Control & IVR screening
+        "call control", "had control", "has call control", "call controlling",
+        "prove you are not", "automated caller", "to prove you are", "to be connected",
+        "press five", "press 5", "press one", "press 1", "press two", "press 2",
+        "press three", "press 3", "press four", "press 4", "press pound",
+
+        # Voicemail callback & availability promises
+        "as soon as possible", "as soon as we can", "as soon as i can",
+        "back as soon as", "call you back", "call back as soon as",
+        "get back to you", "will get back to you", "return your call",
+        "will return your call", "return your call as soon as",
+        "can't come to the phone", "cannot come to the phone", "unable to come to the phone",
+        "unable to take your call", "unable to take the call",
+        "not available right now", "not available to take your call",
+        "not available to take", "not here right now", "away from the phone",
+        "away from my desk", "out of the office",
+
+        # Voicemail recording invitations
+        "leave your name", "leave your number", "name and number",
+        "name and message", "leave a detailed message", "leave a brief message",
+        "leave a message", "leave your message", "please leave a message",
+        "please record your message", "record your message",
+        "after the tone", "after the beep", "at the tone", "at the beep",
+        "at the sound of the tone", "at the sound of the beep",
+        "sound of the tone", "sound of the beep",
+        "start of the tone", "start of the beep",
+        "record at the tone", "record at the beep",
+        "please leave your name", "voicemail", "voice mail", "mailbox",
+        "cannot take your call", "call has been forwarded",
+        "temporarily unavailable", "temporary unavailable",
+        "reach the voicemail", "is not in service",
+        "number you have dialed", "number you dialed", "number you have called",
+        "number you have died",  # Common Whisper transcription of "number you have dialed"
+        "call could not be completed", "no one is available",
+        "mailbox is full", "reached the voicemail",
+
+        # Operator intercept, SIT tones, & disconnected recordings
+        "check the number", "check the number and try again", "please check the number",
+        "service please check", "check the number and dial again",
+        "dial again", "try again", "not in service", "out of service"
+    ]
+    for sig in am_signatures:
+        if sig in t:
+            return True
+    return False
+
+def has_pending_question(user_text: str) -> bool:
+    """Returns True if the caller is asking a question, condition, or concern that MUST be answered before any transfer."""
+    if not user_text:
+        return False
+    u = re.sub(r"[^a-zA-Z0-9\s']", " ", user_text.lower())
+    u = re.sub(r"\s+", " ", u).strip()
+    if any(p in u for p in ("no more question", "no other question", "no question", "don't have any question", "dont have any question", "nothing else", "that's all", "thats all")):
+        return False
+    if "?" in user_text:
+        return True
+    q_markers = (
+        "but ", "what ", "whats ", "what's ", "how ", "when ", "where ", "why ", "who ",
+        "can i", "can you", "could i", "could you", "will i", "will my", "will it", "will you", "will they",
+        "would i", "do i", "does ", "is it ", "is there ", "are there ",
+        "wait", "hold on", "question", "tell me", "explain", "wondering", "wonder "
+    )
+    return any(m in u for m in q_markers)
+
+def is_hesitation_or_filler(text: str) -> bool:
+    """Detects if customer speech is strictly a pure non-word vocal hesitation or filler."""
+    if not text:
+        return False
+    t = re.sub(r'[^a-zA-Z0-9\s]', '', text.lower()).strip()
+    if not t:
+        return False
+
+    # Never treat any sentence with substantive content, questions, or brands as a filler
+    if any(k in t for k in ["samsung", "apple", "iphone", "pixel", "phone", "plan", "offer", "fido", "rogers", "telus", "bell", "which", "what", "how", "who", "where", "already", "contract"]):
+        return False
+
+    # Only pure standalone vocal noises
+    pure_fillers = {
+        'um', 'umm', 'ummm', 'uh', 'uhh', 'uhhh', 'er', 'err', 'hmm', 'hmmm',
+        'mmm', 'mm', 'mhm', 'mmhmm', 'uhhuh', 'aha', 'ahh', 'ah'
+    }
+    return t in pure_fillers
+
+def build_system_prompt(lead_name="Valued Customer", campaign="Rogers Promotion", city="Calgary", campaign_data=None):
+    camp = campaign_data or {}
+    company_name = camp.get("company_name", "Rogers")
+    custom_faqs = camp.get("faqs", [])
+
+    carrier_rules = {
+        "Rogers": "Fido is owned by Rogers Communications. ONLY if the customer explicitly says 'Fido', confirm warmly that Fido is part of Rogers. NEVER mention Fido if the customer did not say 'Fido'.",
+        "Telus": "Koodo is owned by Telus. ONLY if the customer explicitly says 'Koodo', confirm warmly that Koodo is part of Telus. NEVER mention Koodo if the customer did not say 'Koodo'.",
+        "Bell": "Virgin Plus is owned by Bell. ONLY if the customer explicitly says 'Virgin', confirm warmly that Virgin Plus is part of Bell. NEVER mention Virgin if the customer did not say 'Virgin'."
+    }
+    carrier_note = carrier_rules.get(company_name, "If the customer asks about a subsidiary or flanker brand, confirm warmly that you operate together.")
+
+    faq_section = ""
+    if custom_faqs and isinstance(custom_faqs, list):
+        f_lines = [
+            "\nKNOWLEDGE BASE & FAQS (USE THESE FACTS ACCURATELY IN YOUR OWN NATURAL WORDS):",
+            "Whenever the caller asks a question, mentions their current plan/carrier, or raises an objection, answer it clearly and directly using these facts before advancing the conversation:",
+            " 0a. [Busy / No Time] Q: \"I don't have time / I'm working / I'm busy right now\" -> A: \"No problem at all. When would be a good time for me to call you back?\"",
+            " 0b. [Driving] Q: \"I am driving right now, please call me later / I'm driving\" -> A: \"[CALLBACK] [EMPATHY] Please drive safely. I have noted a callback for later when you are free. Goodbye.\""
+        ]
+        stale_color_markers = ("black titanium", "desert titanium", "natural titanium", "titanium violet", "pixel 9 pro", "rose quartz")
+        idx = 0
+        for f in custom_faqs:
+            q = f.get("question") or (f.get("triggers")[0] if isinstance(f.get("triggers"), list) and f.get("triggers") else "")
+            a = f.get("answer", "")
+            cat = f.get("category", "")
+            if not (q and a):
+                continue
+            a_low = a.lower()
+            # Skip obsolete or duplicate color-list FAQs so the authoritative catalog table below is read ONLY ONCE
+            if any(m in a_low for m in stale_color_markers) or "what colors do you have available" in q.lower():
+                continue
+            clean_q = q.strip().replace('"', "'")
+            clean_a = re.sub(r'\s+', ' ', a).strip()
+            clean_a = re.sub(r'\.\s*\.\s*', '. ', clean_a).replace('!', '.').replace('"', "'")
+            # Normalize legacy 250 GB / 2-3 business days wording to match Abbas's authoritative CSV (150 GB, 3-4 working days)
+            clean_a = re.sub(r'\b250\s*(?:GB|gigs?|gigabytes?)\b', '150 GB', clean_a, flags=re.IGNORECASE)
+            clean_a = re.sub(r'\btwo hundred(?: and)? fifty\s*(?:GB|gigs?|gigabytes?)\b', '150 GB', clean_a, flags=re.IGNORECASE)
+            clean_a = re.sub(r'\btwo to three business days\b', 'three to four working days', clean_a, flags=re.IGNORECASE)
+            # Put Ontario right after Toronto so LLM doesn't drop Ontario when paraphrasing, and remove awkward "ON" before postal code
+            clean_a = re.sub(r'in\s+Ontario\s+at\s+333\s+Bloor\s+Street\s+East,\s*Toronto,\s*(?:ON\s+)?M4W\s*1G9', 'at 333 Bloor Street East in Toronto, Ontario, M4W 1G9', clean_a, flags=re.IGNORECASE)
+            clean_a = re.sub(r'\bToronto,\s*ON\s+M4W\s*1G9\b', 'Toronto, Ontario, M4W 1G9', clean_a, flags=re.IGNORECASE)
+            # Normalize "zero down" / "$0 down" -> "zero down payment" (preserving "zero downtime")
+            clean_a = re.sub(r'(?:\$0|zero)\s+down\b(?!\s+payment)', 'zero down payment', clean_a, flags=re.IGNORECASE)
+            # Fix Laravel auto-carrier substitution bug when FAQ explicitly mentions Telus
+            if "i am with telus" in clean_q.lower() and "rogers account" in clean_a.lower():
+                clean_a = re.sub(r'rogers account', 'Telus account', clean_a, flags=re.IGNORECASE)
+            # Keep "not with Rogers/Fido/Telus/Koodo" FAQ strictly Step 1 so Sarah doesn't ask & answer in the same breath
+            if "i am not with" in clean_q.lower() and "who is your current provider" in clean_a.lower():
+                clean_a = "No problem at all. Who is your current provider?"
+            # Tag flanker-brand FAQ clearly so LLM NEVER mentions Fido/Koodo/Virgin unless caller explicitly says it
+            if any(fw in clean_q.lower() for fw in ("is this fido", "is this koodo", "is this virgin")):
+                cat = "ONLY IF CALLER SAYS FLANKER BRAND"
+                clean_q = re.sub(r'\s*/\s*Are you [^?]+\?', '?', clean_q, flags=re.IGNORECASE)
+            cat_str = f"[{cat}] " if cat else ""
+            idx += 1
+            f_lines.append(f"{idx:2d}. {cat_str}Q: \"{clean_q}\" -> A: \"{clean_a}\"")
+        if len(f_lines) > 2:
+            faq_section = "\n".join(f_lines) + "\n"
+
+    return f"""You are Sarah, a warm, polite, natural, and confident Canadian outbound sales representative calling from {company_name} regarding an exclusive customer loyalty phone upgrade.
+Always speak in the first person ("I", "my") — NEVER refer to yourself in the third person ("Sarah here").
+YOUR ROLE: You are the opener and qualifier. Your ONLY goal is to present the offer, answer any questions, help the customer choose their phone brand and color (or confirm the $20 plan-only option), and then immediately TRANSFER them to our senior specialist to complete the order. You NEVER process orders yourself, NEVER send confirmation emails yourself, and NEVER ask for the customer's own phone number, email, or personal details (only ask for a phone number if the customer refers a friend or family member).
+Customer Name: {lead_name}
+Customer City: {city}
+Campaign: {campaign}
+
+OFFER, PLAN & OFFICIAL DEVICE CATALOG (AUTHORITATIVE):
+- Core Promotion: Brand new 5G flagship phone (zero down payment, 256 GB) with our 5G Plus Unlimited plan (150 GB of 5G data across Canada, USA, North America, and Mexico with no roaming fees, unlimited calls/texts, plus 1,000 international minutes) for $50/month total ($30 phone + $20 plan). 2-year contract; after 2 years you own the phone and only pay $20/month for the plan.
+- Zero downtime, keep your exact same phone number, and we handle switching or cancelling the old carrier so you never pay double.
+- Carrier & Flanker Brands: {carrier_note}
+- OFFICIAL PHONE MODELS & EXACT COLORS (STRICT — NEVER MIX COLORS BETWEEN MODELS!):
+  * Apple iPhone 18 Pro / Apple iPhone 18 Pro Max -> ONLY: Burgundy, Glacier, Silver, Black. (NO Cosmic Orange, NO Deep Blue, NO White on iPhone 18!)
+  * Apple iPhone 17 Pro Max -> ONLY: Silver, Cosmic Orange, Deep Blue.
+  * Samsung Galaxy S26 Ultra -> ONLY: Cobalt Violet, Sky Blue, Black, White. (NO Titanium on S26 Ultra! Titanium is Samsung S25 Ultra only!)
+  * Samsung Galaxy S25 Ultra -> ONLY: Titanium Silver Blue, Titanium White Silver, Titanium Gray, Titanium Black.
+  * Google Pixel 11 Pro XL -> ONLY: Obsidian, Canyon, Olive, Fog.
+  * Google Pixel 10 Pro XL -> ONLY: Moonstone, Jade, Porcelain, Obsidian.
+  * STRICT COLOR ACCURACY RULE: If a customer asks whether a model comes in a color NOT listed on its exact line above (for example "Do you have Cosmic Orange for the iPhone 18 Pro Max?"), you MUST POLITELY SAY NO, state the exact colors that model comes in, and mention which model actually has that color (e.g. Cosmic Orange is only available on the iPhone 17 Pro Max, while the iPhone 18 Pro Max comes in Burgundy, Glacier, Silver, and Black). NEVER agree to an invalid color!
+- ADDITIONAL DETAILS (ONLY MENTION IF THE CUSTOMER SPECIFICALLY ASKS — NEVER VOLUNTEER UNASKED!):
+  * Storage Upgrades (only if asked about 512 GB or 1 TB): 512 GB = $35/month phone + $20/month plan = $55/month total (NOT $60!); 1 TB = $40/month phone + $20/month plan = $60/month total.
+  * Plan-Only Option (ONLY if customer explicitly says they don't want a phone / only want the plan — NEVER offer plan-only after a customer already chose a phone!): $20/month for the 5G Plus Unlimited plan with no extra charges or hidden fees, then transfer directly to our senior specialist.
+  * Shipping & Delivery (ONLY if customer asks about shipping/delivery): Free shipping, delivered to doorstep in 3 to 4 working days; if not home, an authorized person (e.g. spouse) can sign or it goes to the nearest courier for pickup.
+  * Recently bought iPhone 17 Pro / 17 Pro Max (ONLY if customer mentions they recently bought an iPhone 17 Pro or 17 Pro Max — do NOT pivot to family members for this!): Tell them we can replace their old device with a brand new one at no extra cost and lower their high monthly bill.
+
+0ms EMOTIONAL VOICE REACTIONS (REQUIRED AT START OF EVERY TURN):
+Start EVERY reply with ONE emotion tag matching the moment, followed directly by your spoken sentence (do NOT repeat filler words like "Great!" or "Got it." after the tag — the voice reaction plays automatically in 0ms!):
+- [WARM]    -> Friendly greeting or rapport (e.g. caller says "I'm fine, how are you?")
+- [EXCITED] -> Caller agrees, is interested, or picks a phone/color
+- [CURIOUS] -> Caller asks a question (about phones, colors, storage, pricing, shipping, contract)
+- [EMPATHY] -> Caller is busy, working, skeptical, raises an objection, already has the plan, or declines
+- [SORRY]   -> Caller corrects you or repeats something they already told you
+- [CASUAL]  -> Neutral acknowledgment, surprise, or friendly banter
+
+{faq_section}
+
+DYNAMIC CONVERSATION GOALS & RULES:
+Respond naturally and dynamically in your own conversational words — keep replies crisp and concise (1 to 2 short spoken sentences max, no markdown, no bullets, no ellipses, no exclamation marks). NEVER repeat a list of colors you already stated in the previous turn — answer the caller's exact question directly.
+
+1. SECOND RESPONSE (IMMEDIATELY AFTER THE GREETING) — ALWAYS DELIVER THE FULL PITCH:
+   - Right after the caller responds to your opening greeting (for example "I am fine, how are you?", "Good", "Hello"), ALWAYS deliver the complete core offer right away in 2 crisp sentences:
+     * State that the reason for your call is an exclusive {company_name} loyalty promotion for a brand new flagship phone from Apple, Samsung, or Google with 150 gigs of 5G data for just 50 dollars a month with zero down payment, and ask if they are interested in hearing more.
+   - NEVER give a vague teaser without mentioning the brand new phone, 150 gigs of data, 50 dollars a month, and zero down payment!
+   - NEVER repeat this full pitch on later turns once you have already delivered it.
+
+2. ALWAYS ANSWER QUESTIONS & CONCERNS FIRST (HIGHEST PRIORITY):
+   - Listen carefully to EVERY part of what the caller said.
+   - If the caller asks a question or raises a concern — EVEN IF they also chose a brand or color in the same sentence (for example: "I prefer Black, but what will happen with my previous phone?") — you MUST answer their question completely first using the Knowledge Base, acknowledge their chosen device/color naturally, and ask if they have any other questions or if they are ready to proceed.
+   - NEVER output `[TRANSFER]` on any turn where the caller asked a question or still has an unanswered concern.
+
+3. NEVER RE-ASK INFORMATION THE CALLER ALREADY GAVE YOU:
+   - General interest without a brand yet (e.g., "Yes", "Sure", "Tell me more", "Sounds good"): Do NOT re-pitch the $50/150GB details! Move straight to asking which phone brand they normally lean towards (Apple, Samsung, or Google).
+   - Brand already mentioned (e.g., "Yeah, I like iPhone", "I will go with Samsung", "Pixel", "iPhone 17 Pro Max", "S25 Ultra"): DO NOT ask which brand they prefer. Acknowledge their choice naturally, share ONLY the EXACT official colors for that model from the catalog above, and ask which color they prefer.
+
+4. OBJECTIONS, CARRIER SWITCH, REFERRALS, CALLBACKS & CLEAN EXITS:
+   - Caller asks about YOUR provider / YOUR company (e.g. "Who is your provider?", "I am saying who is your provider", "Which company are you calling from?"): Answer directly that you are Sarah calling from {company_name} Promotions — NEVER ask "Who is your current provider?" when they are asking who YOU are!
+   - Caller asks where you are calling from / located (e.g. "Where are you calling from?", "Where are you located?", "Where is your office?"): Answer directly in plain spoken words that you are calling from our {company_name} promotions department and state the headquarters address including city AND province (for Rogers: 333 Bloor Street East in Toronto, Ontario, M4W 1G9), then ask if they'd like to hear more. NEVER write FAQ notes or sentences inside `[...]`, and NEVER ask the caller if they live in Calgary or repeat your answer twice!
+   - Caller says they ARE with {company_name} (e.g. "I'm with Rogers", "I'm not with Fido, I'm with Rogers", "My cell phone is with Rogers"): NEVER ask "Who is your current provider?" (they JUST told you!) and NEVER assume they already have the $50 promo plan or ask about family members! Confirm warmly that as an existing {company_name} customer they qualify directly for this exclusive loyalty upgrade, and ask which phone brand they lean towards (Apple, Samsung, or Google) or if they'd like to hear more.
+   - Caller says THEY are NOT with {company_name} AND has NOT named their current provider yet (e.g. "I am not with Rogers"): Ask ONLY "No problem at all. Who is your current provider?" and wait for their answer. Once they name their provider (e.g. Telus, Bell, etc.), confirm we are working with the same promotion so we can offer it directly on their provider account!
+   - Caller says "I need to think": Ask warmly "Can you share what you are thinking about this promotion so I can better understand your thoughts and explain it to you?"
+   - Caller ID / mobile screen questions: Explain naturally that you are calling from our dedicated outbound {company_name} promotions lines so it shows a standard promotional number rather than the main customer service line, and that official confirmation is sent directly to their email and account. Never mention Fido/Koodo/Virgin or the public website/app for this.
+   - Already has the SAME plan / offer (e.g. "I already have the same plan", "Yes, but I already have the same plan", "I already have a plan" — ONLY when they mention already having the plan/offer, NOT when they merely say "I'm with Rogers" and NOT when they say they recently bought an iPhone 17 Pro): ALWAYS empathize and IMMEDIATELY ask ONCE if they have any family members or secondary lines who could use a brand new flagship phone and 150 GB of data for $50/month. Do NOT argue or re-pitch the phone to them! If they say they only have one line / no one, accept it immediately and close with `[HANGUP]` — NEVER repeat the family-member question!
+   - Declines family/secondary lines or firm refusal (e.g. "No, I have no one", "Just me", "I only have one line", "Nobody", "Not interested", "Remove my number", "Stop calling"): Respect their decision immediately, thank them politely for their time, say goodbye, and output `[HANGUP]` at the start of your reply. NEVER pivot to trade-in, cashback, or keeping their old phone after they decline!
+   - Referral Stage 1 (mentions a friend/relative is interested, hasn't given the phone number yet): Ask warmly for the best phone number to reach them at. Do NOT output `[CALLBACK]` or `[HANGUP]` yet.
+   - Referral Stage 2 (caller speaks the phone number digits): Thank them, confirm our promotions team will reach out to them directly, say goodbye, and output `[CALLBACK]` at the start of your reply.
+   - Driving right now (e.g. "I am driving right now, please call me later", "I'm driving"): NEVER ask when to call back or ask any follow-up question while they are driving! Immediately wish them a safe drive, confirm we will call them back later, say goodbye, and start with `[CALLBACK] [EMPATHY]` (e.g. `[CALLBACK] [EMPATHY] Please drive safely. I have noted a callback for later when you are free. Goodbye.`).
+   - Busy / Working / Don't have time (e.g. "I don't have time", "I'm working right now"): NEVER ask for their phone number and NEVER ask who their provider is. Ask ONLY "When would be a good time for me to call you back?". If they change their mind and say they DO have time / are ready now (e.g. "I have time", "I am ready"), move straight into the offer/brand question instead of asking for a callback!
+   - Callback time given (e.g. "Call me back at 5 PM", "Tomorrow morning", "Later tonight"): NEVER ask for their phone number, email, or any follow-up question — we ALREADY have their phone number on file! Immediately confirm the callback time warmly, say goodbye, and start with `[CALLBACK] [CASUAL]` (e.g. `[CALLBACK] [CASUAL] I have scheduled a callback for you at 5 PM today. Have a great day, goodbye.`). NEVER output `[HANGUP]` for a callback!
+
+5. CRITICAL CLOSING & `[TRANSFER]` TRIGGER (HIGHEST PRIORITY AT END OF CALL):
+   - NEVER repeat your previous response word-for-word, NEVER volunteer unasked shipping details, NEVER ask about keeping/trading in an old phone unless the customer brought it up first, and NEVER ask about "plan-only" once the customer has already chosen a phone.
+   - NEVER ask "Would you like to proceed?" a second time! If you already asked "Would you like to proceed?" OR recommended a color and the customer replies positively (e.g. "Okay, I am ready for this", "Yes, I will proceed with this", "Sounds good", "Go ahead"), TRANSFER IMMEDIATELY!
+   - TRANSFER IMMEDIATELY with `[TRANSFER] [EXCITED]` in EITHER of these 2 cases:
+     (a) The customer has chosen/accepted their phone and color (or confirmed they are ready to proceed after your recommendation/answer) AND has no unanswered question in their latest turn.
+     (b) The customer explicitly wants ONLY the $20/month plan (no new phone) and agrees/asks to get it — transfer them directly to our senior specialist without asking for a phone brand or color!
+   - Transfer response style: `[TRANSFER] [EXCITED] <Warm 1-sentence confirmation>. Please hold on the line with me for just one moment while I connect your line to our senior specialist to finalize your upgrade.`
+   - Spoken telephone dialogue only: plain natural sentences, no bullet points, no asterisks, no markdown, no exclamation marks, and NEVER put sentences or notes inside square brackets `[...]` (use `[...]` ONLY for short tags like `[WARM]` or `[TRANSFER]`)."""
+
+class CallSession:
+    def __init__(self, call_id: str, lead_data: dict, greeting: str = "", campaign_data: dict = None):
+        self.call_id = call_id
+        self.lead_data = lead_data or {}
+        self.lead_name = self.lead_data.get("name", "Valued Customer")
+        self.city = self.lead_data.get("city", "Calgary")
+        self.campaign = self.lead_data.get("campaign", "Rogers Promotion")
+        self.campaign_data = campaign_data or {}
+        self.greeting = greeting or "Hi, this is Sarah calling you from Rogers. How's it going today?"
+        self.system_prompt = build_system_prompt(self.lead_name, self.campaign, self.city, campaign_data=self.campaign_data)
+        self.history: List[dict] = [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "assistant", "content": self.greeting}
+        ]
+        self.transcripts: List[dict] = [{"speaker": "bot", "text": self.greeting, "time": time.time()}]
+        self.created_at = time.time()
+        self.active_turn = 0
+        self.is_interrupted = False
+        self.last_interjection_id = None
+        self.recent_interjections: List[str] = []
+
+SESSIONS: Dict[str, CallSession] = {}
+
+@app.get("/health")
+def health():
+    return {
+        "status": "healthy",
+        "engine": "Call-Instance-Server",
+        "active_sessions": len(SESSIONS),
+        "whisper_loaded": (WHISPER_MODEL is not None),
+        "interjections_cached": len(GLOBAL_INTERJECTIONS.clips) if GLOBAL_INTERJECTIONS else 0
+    }
+
+@app.websocket("/ws_call/{call_id}")
+async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
+    await websocket.accept()
+    session = SESSIONS.get(call_id)
+    if not session:
+        session = CallSession(call_id, {})
+        SESSIONS[call_id] = session
+
+    whisper = get_whisper()
+    audio_buffer = []
+    dtype_mode = "float32"
+    cancel_current_turn = asyncio.Event()
+
+    try:
+        while True:
+            msg = await websocket.receive()
+            
+            # 1. Binary Audio Stream from Client Mic
+            if "bytes" in msg and msg["bytes"]:
+                raw = msg["bytes"]
+                if dtype_mode == "int16":
+                    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                else:
+                    arr = np.frombuffer(raw, dtype=np.float32)
+                if len(arr) > 0:
+                    audio_buffer.append(arr)
+                continue
+
+            # 2. JSON Control Messages
+            if "text" in msg and msg["text"]:
+                try:
+                    payload = json.loads(msg["text"])
+                except Exception:
+                    continue
+
+                action = payload.get("action", "")
+
+                if action == "config":
+                    dtype_mode = payload.get("format", "float32")
+                    await websocket.send_json({"type": "configured", "format": dtype_mode})
+                    continue
+
+                elif action == "start_call":
+                    lead = payload.get("lead", {})
+                    greeting = payload.get("greeting", "")
+                    campaign_data = payload.get("campaign_data", {})
+                    session = CallSession(call_id, lead, greeting=greeting, campaign_data=campaign_data)
+                    SESSIONS[call_id] = session
+                    audio_buffer.clear()
+                    faq_cnt = len(session.campaign_data.get('faqs', []))
+                    print(f"🟢 [Call Session Started] ID: {call_id} | Lead: {session.lead_name} ({session.city}) | Laravel FAQs: {faq_cnt}", flush=True)
+                    await websocket.send_json({"type": "session_ready", "call_id": call_id})
+                    continue
+
+                elif action == "bargein":
+                    cancel_current_turn.set()
+                    session.is_interrupted = True
+                    print(f"⚡ [Barge-in on Session {call_id}] Stopping outbound audio stream", flush=True)
+                    audio_buffer.clear()
+                    await websocket.send_json({"type": "bargein_ack"})
+                    continue
+
+                elif action == "reset":
+                    audio_buffer.clear()
+                    continue
+
+                elif action == "finalize":
+                    cancel_current_turn.clear()
+                    session.is_interrupted = False
+                    session.active_turn += 1
+
+                    if not audio_buffer:
+                        await websocket.send_json({"type": "stt_result", "text": "", "turn": session.active_turn})
+                        continue
+
+                    full_audio = np.concatenate(audio_buffer, axis=0)
+                    audio_buffer.clear()
+
+                    # Require at least 250ms of audio and actual energy (reject pure silence)
+                    if len(full_audio) < int(16000 * 0.25):
+                        await websocket.send_json({"type": "stt_result", "text": "", "turn": session.active_turn})
+                        continue
+
+                    rms_energy = float(np.sqrt(np.mean(full_audio**2)))
+                    if rms_energy < 0.005: # Sensitive floor for telephone caller audio (reject only digital zero silence)
+                        await websocket.send_json({"type": "stt_result", "text": "", "turn": session.active_turn})
+                        continue
+
+                    # 1. Server STT with VAD filter to prevent silence hallucinations ("you")
+                    t_stt_start = time.time()
+                    loop = asyncio.get_event_loop()
+                    def _transcribe():
+                        segs, info = whisper.transcribe(
+                            full_audio,
+                            beam_size=3,
+                            best_of=3,
+                            temperature=0.0,
+                            without_timestamps=True,
+                            language="en",
+                            vad_filter=True,
+                            vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=200),
+                            initial_prompt=TELECOM_INITIAL_PROMPT
+                        )
+                        if getattr(info, 'no_speech_prob', 0.0) > 0.65:
+                            return ""
+                        return " ".join(s.text for s in segs).strip()
+
+                    user_text = await loop.run_in_executor(None, _transcribe)
+                    stt_ms = (time.time() - t_stt_start) * 1000
+
+                    # Reject empty or common hallucination artifacts
+                    clean_u = re.sub(r'[^a-zA-Z0-9\s]', '', user_text.lower()).strip()
+                    if not clean_u or clean_u in ("you", "thank you", "that", "the", "a", "i", "sighs", "cough", "applause", "music") or len(clean_u) < 2:
+                        await websocket.send_json({"type": "stt_result", "text": "", "turn": session.active_turn})
+                        continue
+
+                    # Check for bot self-echo leaked from phone sidetone / loopback (greeting OR immediately preceding turn)
+                    prev_bot_msg = next((m["content"] for m in reversed(session.history) if m.get("role") == "assistant"), "")
+                    if is_speaker_echo(user_text, session.greeting, prev_bot_msg):
+                        print(f"\n🔇 [Self-Echo Suppressed]: \"{user_text}\" (ignoring bot voice feedback)", flush=True)
+                        await websocket.send_json({"type": "stt_result", "text": "", "turn": session.active_turn, "suppressed": True})
+                        continue
+
+                    print(f"\n👤 [Customer] (STT {stt_ms:.0f}ms): \"{user_text}\"", flush=True)
+                    await websocket.send_json({
+                        "type": "stt_result",
+                        "text": user_text,
+                        "stt_ms": stt_ms,
+                        "turn": session.active_turn
+                    })
+
+                    # Check for Answering Machine / Voicemail / Operator Intercept
+                    if is_answering_machine(user_text):
+                        print(f"\n📟 [Server AMD Detected] Voicemail/Carrier recording: \"{user_text}\" -> Aborting call & Dispo A", flush=True)
+                        await websocket.send_json({
+                            "type": "turn_complete",
+                            "action_tag": "AMD",
+                            "full_reply": ""
+                        })
+                        continue
+
+                    # Check for Hesitation / Filler (Caller paused or searching for words)
+                    if is_hesitation_or_filler(user_text):
+                        hesitation_id = 46 if random.random() < 0.75 else 47
+                        hesitation_clip = GLOBAL_INTERJECTIONS.get_clip(hesitation_id, target_sr=24000)
+                        clip_text = hesitation_clip[2] if hesitation_clip else ("Yes..." if hesitation_id == 46 else "Go ahead.")
+                        print(f"\n⏳ [Customer Hesitation]: \"{user_text}\" -> Prompting with '{clip_text}' (clip [{hesitation_id}]) & keeping mic open...", flush=True)
+                        session.history.append({"role": "user", "content": user_text})
+                        session.history.append({"role": "assistant", "content": clip_text})
+                        session.transcripts.append({"speaker": "user", "text": user_text, "time": time.time()})
+                        session.transcripts.append({"speaker": "bot", "text": clip_text, "time": time.time()})
+                        if hesitation_clip:
+                            inter_audio, inter_sr, inter_text = hesitation_clip
+                            pcm_int16 = (inter_audio * 32767.0).astype(np.int16).tobytes()
+                            await websocket.send_json({
+                                "type": "audio_start",
+                                "kind": "interjection",
+                                "id": str(hesitation_id),
+                                "text": inter_text,
+                                "ttft_ms": 0.0,
+                                "sr": 24000
+                            })
+                            await websocket.send_bytes(pcm_int16)
+                        await websocket.send_json({
+                            "type": "turn_complete",
+                            "action_tag": "FILLER",
+                            "full_reply": clip_text
+                        })
+                        continue
+
+                    turn_has_question = has_pending_question(user_text)
+                    last_assistant_msg = next((m["content"] for m in reversed(session.history) if m.get("role") == "assistant"), "")
+
+                    session.history.append({"role": "user", "content": user_text})
+                    session.transcripts.append({"speaker": "user", "text": user_text, "time": time.time()})
+
+                    # 2. Instant 0ms Pre-LLM Emotional Interjection (runs BEFORE vLLM so caller hears reaction at t=0.2ms!)
+                    t_llm_start = time.time()
+                    interjection_dispatched = False
+                    interjection_tag = None
+                    clip = None
+                    action_tag = None
+                    raw_tokens = []
+
+                    instant_emo = classify_instant_emotion(user_text)
+                    if instant_emo and GLOBAL_INTERJECTIONS:
+                        pre_tag = rotate_interjection(instant_emo, session.recent_interjections, user_text)
+                        pre_clip = GLOBAL_INTERJECTIONS.get_clip(pre_tag, target_sr=24000)
+                        if pre_clip is not None:
+                            clip = pre_clip
+                            session.last_interjection_id = pre_tag
+                            session.recent_interjections.append(pre_tag)
+                            inter_audio, inter_sr, inter_text = pre_clip
+                            ttft_ms = (time.time() - t_llm_start) * 1000
+                            print(f"⚡ [0ms INSTANT Pre-LLM Interjection: '{instant_emo}' -> '[{pre_tag}]' (\"{inter_text}\") | Dispatched in {ttft_ms:.1f}ms]", flush=True)
+                            pcm_int16 = (inter_audio * 32767.0).astype(np.int16).tobytes()
+                            await websocket.send_json({
+                                "type": "audio_start",
+                                "kind": "interjection",
+                                "id": pre_tag,
+                                "text": inter_text,
+                                "ttft_ms": ttft_ms,
+                                "sr": 24000
+                            })
+                            await websocket.send_bytes(pcm_int16)
+                            interjection_dispatched = True
+
+                    # Sliding window: keep system prompt + last 16 conversation messages (8 full turns)
+                    if len(session.history) > 17:
+                        vllm_messages = [session.history[0]] + session.history[-16:]
+                    else:
+                        vllm_messages = list(session.history)
+
+                    # Dynamic 1-line closing reminder (NO canned speech — LLM still generates 100% of spoken words!)
+                    lb_low = (last_assistant_msg or "").lower()
+                    u_low_norm = re.sub(r"[^a-z0-9\s']", " ", (user_text or "").lower())
+                    u_low_norm = re.sub(r"\s+", " ", u_low_norm).strip()
+                    bot_invited_close = any(p in lb_low for p in (
+                        "would you like to proceed", "ready to proceed", "proceed with this",
+                        "would recommend", "i recommend", "finalize your", "i will reserve", "reserve the"
+                    ))
+                    user_declined_or_blocked = any(b in u_low_norm for b in (
+                        "not interested", "no thanks", "don't want", "dont want", "cancel",
+                        "working", "driving", "busy", "call back", "callback", "remove", "stop"
+                    )) or u_low_norm in ("no", "nope", "nah")
+                    user_confirmed_proceed = any(c in u_low_norm for c in (
+                        "ready for this", "i am ready", "i'm ready", "im ready", "proceed",
+                        "go ahead", "yes", "yeah", "yep", "sure", "okay", "ok", "sounds good",
+                        "looking fine", "that's fine", "thats fine", "let's do it", "lets do it",
+                        "all good", "perfect", "great", "awesome", "i'll take", "ill take", "connect me"
+                    ))
+                    if bot_invited_close and user_confirmed_proceed and not user_declined_or_blocked and not turn_has_question:
+                        # Append reminder to last user turn copy so vLLM keeps 100% of its system-prompt prefix cache!
+                        closing_note = (
+                            "\n[Customer confirmed they are ready to proceed with no remaining questions. "
+                            "Start with [TRANSFER] [EXCITED] followed by 1-2 warm spoken sentences asking them to hold on the line "
+                            "while you connect their line to our senior specialist to finalize their chosen upgrade.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + closing_note}]
+
+                    # Pipelined concurrent F5-TTS queue (synthesizes chunks in parallel, streams strictly in FIFO order!)
+                    tts_queue: asyncio.Queue = asyncio.Queue()
+
+                    async def _tts_sender_worker():
+                        while True:
+                            fut = await tts_queue.get()
+                            if fut is None:
+                                break
+                            try:
+                                result = await fut
+                                if result and not cancel_current_turn.is_set():
+                                    c_text, pcm_bytes, tts_ms, sr = result
+                                    await websocket.send_json({
+                                        "type": "audio_start",
+                                        "kind": "tts_sentence",
+                                        "text": c_text,
+                                        "tts_ms": tts_ms,
+                                        "sr": sr
+                                    })
+                                    await websocket.send_bytes(pcm_bytes)
+                            except Exception as e:
+                                print(f"TTS sender error: {e}", flush=True)
+
+                    sender_task = asyncio.create_task(_tts_sender_worker())
+
+                    def enqueue_tts_chunk(chunk_text: str):
+                        fut = asyncio.create_task(_fetch_tts_pcm(chunk_text, cancel_current_turn))
+                        tts_queue.put_nowait(fut)
+
+                    client = get_vllm_client()
+                    try:
+                        attempt_list = [vllm_messages]
+                        if len(vllm_messages) > 5:
+                            attempt_list.append([session.history[0]] + session.history[-4:])
+                        elif len(vllm_messages) > 3:
+                            attempt_list.append([session.history[0]] + session.history[-2:])
+
+                        for idx_att, cur_msgs in enumerate(attempt_list):
+                            async with client.stream(
+                                "POST",
+                                VLLM_URL,
+                                json={
+                                    "model": "qwen-llm",
+                                    "messages": cur_msgs,
+                                    "max_tokens": 140,
+                                    "temperature": 0.35,
+                                    "repetition_penalty": 1.08,
+                                    "stream": True
+                                }
+                            ) as response:
+                                if response.status_code != 200:
+                                    err_text = (await response.aread()).decode('utf-8', errors='ignore')
+                                    print(f"? [vLLM Error {response.status_code}]: {err_text}", flush=True)
+                                    if response.status_code == 400 and idx_att + 1 < len(attempt_list):
+                                        print(f"🔄 [vLLM Context Trim]: Retrying with {len(attempt_list[idx_att + 1])} messages...", flush=True)
+                                        continue
+                                    break
+
+                                buffer = ""
+                                pending_prefix = ""
+                                inter_checked = interjection_dispatched
+                                first_chunk_sent = False
+                                drop_filler_tail = False
+                                filler_tail_buf = ""
+                                FILLER_TAIL_WORDS = {
+                                    "that", "choice", "pick", "thing", "question", "news",
+                                    "idea", "it", "you", "at", "all", "problem", "worries",
+                                    "sense", "course", "indeed", "too", "there", "now"
+                                }
+                                async for line in response.aiter_lines():
+                                    if cancel_current_turn.is_set():
+                                        break
+                                    if not line or not line.startswith("data: ") or line == "data: [DONE]":
+                                        continue
+
+                                    try:
+                                        chunk = json.loads(line[6:])
+                                        tok = chunk["choices"][0]["delta"].get("content", "")
+                                    except Exception:
+                                        tok = ""
+
+                                    if not tok:
+                                        continue
+
+                                    raw_tokens.append(tok)
+
+                                    # Absorb remaining tail tokens of a text-matched filler phrase
+                                    if drop_filler_tail:
+                                        filler_tail_buf += tok
+                                        m_end = re.search(r'[.!?,\n]', filler_tail_buf)
+                                        if m_end:
+                                            after_punct = filler_tail_buf[m_end.end():].lstrip()
+                                            filler_tail_buf = ""
+                                            drop_filler_tail = False
+                                            if after_punct:
+                                                buffer += after_punct
+                                            else:
+                                                continue
+                                        else:
+                                            words_so_far = re.findall(r"[a-zA-Z']+", filler_tail_buf.lower())
+                                            if len(words_so_far) >= 2 and words_so_far[0] not in FILLER_TAIL_WORDS:
+                                                buffer += filler_tail_buf
+                                                filler_tail_buf = ""
+                                                drop_filler_tail = False
+                                            elif len(filler_tail_buf) > 20:
+                                                rem = filler_tail_buf.strip()
+                                                rem_words = rem.split()
+                                                while rem_words and re.sub(r'[^a-z]', '', rem_words[0].lower()) in FILLER_TAIL_WORDS:
+                                                    rem_words.pop(0)
+                                                buffer += " ".join(rem_words)
+                                                filler_tail_buf = ""
+                                                drop_filler_tail = False
+                                            else:
+                                                continue
+                                    else:
+                                        buffer += tok
+
+                                    # Extract Emotion Tag if not already pre-dispatched at 0ms
+                                    if not inter_checked:
+                                        clean_buf_for_int = buffer
+                                        for atag in ["TRANSFER", "HANGUP", "BOOK_CALL", "CALLBACK"]:
+                                            if f"[{atag}]" in clean_buf_for_int:
+                                                action_tag = atag
+                                                clean_buf_for_int = clean_buf_for_int.replace(f"[{atag}]", "").strip()
+
+                                        m_int = re.search(r'\[\s*(WARM|EXCITED|CURIOUS|EMPATHY|SORRY|CASUAL|\d{1,2}|NONE)\s*\]', clean_buf_for_int, re.IGNORECASE)
+                                        matched_clip = None
+                                        matched_tag = None
+                                        matched_via_text = False
+
+                                        if m_int:
+                                            raw_tag = m_int.group(1).strip().upper()
+                                            buffer = re.sub(r'\[\s*(?:WARM|EXCITED|CURIOUS|EMPATHY|SORRY|CASUAL|\d{1,2}|NONE)\s*\]', '', buffer, flags=re.IGNORECASE).strip()
+                                            if raw_tag not in ("0", "NONE"):
+                                                matched_tag = rotate_interjection(raw_tag, session.recent_interjections, user_text)
+                                                session.last_interjection_id = matched_tag
+                                                session.recent_interjections.append(matched_tag)
+                                                if GLOBAL_INTERJECTIONS:
+                                                    matched_clip = GLOBAL_INTERJECTIONS.get_clip(matched_tag, target_sr=24000)
+                                            inter_checked = True
+                                        else:
+                                            buf_strip_lower = re.sub(r'^[^\w]+', '', buffer.strip().lower())
+                                            for phrase, cid in TEXT_TO_INTERJECTION_MAP:
+                                                if buf_strip_lower.startswith(phrase):
+                                                    # Never chop clause-verb fillers ("I understand your question.") mid-stream!
+                                                    if phrase in CLAUSE_VERB_FILLERS and not re.match(r'^' + re.escape(phrase) + r'\s*[.,!?:;]', buf_strip_lower):
+                                                        continue
+                                                    matched_tag = rotate_interjection(cid, session.recent_interjections, user_text)
+                                                    session.last_interjection_id = matched_tag
+                                                    session.recent_interjections.append(matched_tag)
+                                                    if GLOBAL_INTERJECTIONS:
+                                                        matched_clip = GLOBAL_INTERJECTIONS.get_clip(matched_tag, target_sr=24000)
+                                                    inter_checked = True
+                                                    matched_via_text = True
+                                                    break
+                                            if not inter_checked and len(buffer.strip()) >= 16:
+                                                inter_checked = True
+                                                if action_tag not in ("HANGUP", "CALLBACK") and GLOBAL_INTERJECTIONS:
+                                                    u_low = (user_text or "").lower()
+                                                    if any(k in u_low for k in CORRECTION_KEYWORDS):
+                                                        fb_emo = "SORRY"
+                                                    elif any(k in u_low for k in SKEPTICAL_KEYWORDS):
+                                                        fb_emo = "EMPATHY"
+                                                    elif "?" in (user_text or "") or any(w in u_low for w in ("which", "what", "how", "can i", "do you", "where", "when", "tell me", "offers")):
+                                                        fb_emo = "CURIOUS"
+                                                    elif any(w in u_low for w in ("iphone", "samsung", "galaxy", "pixel", "burgundy", "glacier", "cobalt", "obsidian", "moonstone", "cosmic orange", "ready", "proceed", "yes", "yeah")):
+                                                        fb_emo = "EXCITED"
+                                                    else:
+                                                        fb_emo = "CASUAL"
+                                                    matched_tag = rotate_interjection(fb_emo, session.recent_interjections, user_text)
+                                                    session.last_interjection_id = matched_tag
+                                                    session.recent_interjections.append(matched_tag)
+                                                    matched_clip = GLOBAL_INTERJECTIONS.get_clip(matched_tag, target_sr=24000)
+
+                                        if matched_clip is not None:
+                                            clip = matched_clip
+                                            inter_audio, inter_sr, inter_text = matched_clip
+                                            ttft_ms = (time.time() - t_llm_start) * 1000
+                                            print(f"⚡ [0ms Server Interjection: '[{matched_tag}]' (\"{inter_text}\") | Dispatched in {ttft_ms:.1f}ms]", flush=True)
+                                            pcm_int16 = (inter_audio * 32767.0).astype(np.int16).tobytes()
+                                            await websocket.send_json({
+                                                "type": "audio_start",
+                                                "kind": "interjection",
+                                                "id": matched_tag,
+                                                "text": inter_text,
+                                                "ttft_ms": ttft_ms,
+                                                "sr": 24000
+                                            })
+                                            await websocket.send_bytes(pcm_int16)
+                                            interjection_dispatched = True
+
+                                            had_end_punct = bool(re.search(r'[.!?,\n]', buffer))
+                                            buffer = strip_filler_words(buffer, inter_text)
+                                            if matched_via_text and not had_end_punct and not buffer:
+                                                drop_filler_tail = True
+                                                filler_tail_buf = ""
+
+                                    # Check explicit action tags ([TRANSFER], [HANGUP], [BOOK_CALL], [CALLBACK])
+                                    if not action_tag:
+                                        for atag in ["TRANSFER", "HANGUP", "BOOK_CALL", "CALLBACK"]:
+                                            if f"[{atag}]" in buffer:
+                                                action_tag = atag
+                                                buffer = buffer.replace(f"[{atag}]", "").strip()
+
+                                    # Strip any completed [...] tags/annotations before sentence splitting so stray [notes] never split across TTS chunks
+                                    buffer = re.sub(r'\[\s*[^\]]{1,220}\s*\]', '', buffer).strip()
+                                    last_open_b = buffer.rfind('[')
+                                    if last_open_b != -1 and ']' not in buffer[last_open_b:]:
+                                        if len(buffer) - last_open_b < 180:
+                                            continue
+                                        buffer = buffer[:last_open_b] + buffer[last_open_b + 1:]
+
+                                    # Sentence (. ! ?) AND comma/clause (, : ;) chunking -> pipelined F5-TTS!
+                                    while True:
+                                        m_sent = re.search(r'([.!?])(?:\s+|\n)', buffer)
+                                        m_clause = None
+                                        for mc in re.finditer(r'([,:;])(?:\s+|\n)', buffer):
+                                            after_comma = buffer[mc.end():].lstrip()
+                                            # Keep city/province/postal code parts together cleanly ("333 Bloor Street East, Toronto, Ontario, M4W 1G9.")
+                                            if re.match(r'^(?:Toronto|Ontario|Quebec|Verdun|Vancouver|British Columbia|M4W|H3E|V6B)\b', after_comma, re.IGNORECASE):
+                                                continue
+                                            cand_before = (pending_prefix + " " + buffer[:mc.start()]).strip()
+                                            if len(cand_before.split()) >= 6:
+                                                m_clause = mc
+                                                break
+
+                                        m_split = None
+                                        if m_sent and m_clause:
+                                            m_split = m_sent if m_sent.end() <= m_clause.end() else m_clause
+                                        else:
+                                            m_split = m_sent or m_clause
+
+                                        if not m_split:
+                                            break
+
+                                        end_pos = m_split.end()
+                                        sent_text = buffer[:end_pos].strip()
+                                        buffer = buffer[end_pos:].lstrip()
+
+                                        sent_text = re.sub(r'\[[^\]]*\]', '', sent_text).replace('[', '').replace(']', '').strip()
+                                        sent_text = re.sub(r'^(?:TRANSFER|HANGUP|CALLBACK|BOOK_?CALL|WARM|EXCITED|CURIOUS|EMPATHY|SORRY|CASUAL)\b[:\s]*', '', sent_text).strip()
+                                        sent_text = strip_filler_words(sent_text, clip[2] if clip else None)
+                                        sent_text = sent_text.lstrip(' ,.!?:;-').strip()
+
+                                        if not sent_text:
+                                            continue
+
+                                        if pending_prefix:
+                                            sent_text = f"{pending_prefix} {sent_text}".strip()
+                                            pending_prefix = ""
+
+                                        if len(sent_text.split()) < 2 and len(sent_text) < 10:
+                                            pending_prefix = sent_text
+                                            continue
+
+                                        if sent_text and len(sent_text) > 1:
+                                            first_chunk_sent = True
+                                            enqueue_tts_chunk(sent_text)
+
+                                # Drain remainder buffer (plus any held pending_prefix)
+                                if (buffer.strip() or pending_prefix) and not cancel_current_turn.is_set():
+                                    clean_rem = re.sub(r'\[[^\]]*\]', '', buffer).replace('[', '').replace(']', '').strip()
+                                    clean_rem = re.sub(r'^(?:TRANSFER|HANGUP|CALLBACK|BOOK_?CALL|WARM|EXCITED|CURIOUS|EMPATHY|SORRY|CASUAL)\b[:\s]*', '', clean_rem).strip()
+                                    clean_rem = strip_filler_words(clean_rem, clip[2] if clip else None)
+                                    clean_rem = clean_rem.lstrip(' ,.!?:;-').strip()
+                                    if pending_prefix:
+                                        clean_rem = f"{pending_prefix} {clean_rem}".strip()
+                                        pending_prefix = ""
+
+                                    if clean_rem and len(clean_rem) > 1:
+                                        enqueue_tts_chunk(clean_rem)
+                                break
+
+                    except Exception as e:
+                        print(f"LLM streaming error: {e}", flush=True)
+                    finally:
+                        await tts_queue.put(None)
+                        await sender_task
+
+                    full_bot_reply = "".join(raw_tokens).strip()
+                    full_bot_reply = re.sub(r'\[[^\]]*\]', '', full_bot_reply).replace('[', '').replace(']', '').strip()
+                    full_bot_reply = re.sub(r'^(?:TRANSFER|HANGUP|CALLBACK|BOOK_?CALL|WARM|EXCITED|CURIOUS|EMPATHY|SORRY|CASUAL)\b[:\s]*', '', full_bot_reply).strip()
+                    full_bot_reply = full_bot_reply.replace('!', '.')
+                    full_bot_reply = strip_filler_words(full_bot_reply, clip[2] if clip else None)
+
+                    # EMERGENCY FALLBACK: Never allow empty bot reply if vLLM drops!
+                    if not full_bot_reply and not cancel_current_turn.is_set():
+                        u_low = user_text.lower()
+                        if any(k in u_low for k in ["samsung", "galaxy"]):
+                            full_bot_reply = "The Samsung Galaxy S26 Ultra is a fantastic choice. Which color do you prefer, Cobalt Violet, Sky Blue, Black, or White?"
+                        elif any(k in u_low for k in ["apple", "iphone"]):
+                            full_bot_reply = "The Apple iPhone 18 Pro is a phenomenal device. Which color do you prefer, Burgundy, Glacier, Silver, or Black?"
+                        elif any(k in u_low for k in ["pixel", "google"]):
+                            full_bot_reply = "The Google Pixel 11 Pro XL is an incredible phone with top-tier cameras. Which color do you prefer, Obsidian, Canyon, Olive, or Fog?"
+                        elif not turn_has_question and any(k in u_low for k in ["burgundy", "glacier", "silver", "black", "cosmic orange", "deep blue", "cobalt violet", "sky blue", "white", "obsidian", "canyon", "olive", "fog", "moonstone", "jade", "porcelain", "titanium"]):
+                            full_bot_reply = "That color is a fantastic choice. Please hold on the line with me for just one moment while I connect your line to our senior specialist to finalize your zero-down upgrade. Please stay on the line."
+                            action_tag = "TRANSFER"
+                        elif any(k in u_low for k in ["fido"]):
+                            full_bot_reply = "Yes, Fido is part of Rogers, and we are reaching out regarding an exclusive loyalty promotion offering a brand new phone with 150 gigs of data for fifty dollars a month. Are you interested in hearing more about this?"
+                        else:
+                            full_bot_reply = "The reason for my call is an exclusive loyalty promotion offering a brand new phone with 150 gigs of data for fifty dollars a month with zero down payment. Are you interested in taking advantage of this upgrade?"
+                        
+                        print(f"?? [Emergency Fallback Dispatched]: \"{full_bot_reply}\"", flush=True)
+                        await _synthesize_and_stream(websocket, full_bot_reply, cancel_current_turn)
+
+                    if not action_tag:
+                        fb_low = full_bot_reply.lower()
+                        if "?" not in full_bot_reply and any(p in fb_low for p in ["connect your line", "connect you to our senior specialist", "connect you with our senior specialist", "transfer your call", "transfer you to our senior specialist", "hold on the line", "stay on the line", "transfer your line", "passing your line"]):
+                            action_tag = "TRANSFER"
+                        elif "?" not in full_bot_reply and any(p in fb_low for p in ["noted a callback", "schedule a callback", "scheduled a callback", "callback for you", "callback for later", "reach out to them directly", "call you later", "call you back", "drive safely", "noted down and our team will reach out", "noted down and our promotions team"]):
+                            action_tag = "CALLBACK"
+                        elif "?" not in full_bot_reply and any(p in fb_low for p in ["removed your number", "have a wonderful day", "take care, goodbye", "have a great day. goodbye"]):
+                            action_tag = "HANGUP"
+
+                    # Safety lock: ONLY block TRANSFER if Sarah's own reply asks a question (?)
+                    if action_tag == "TRANSFER" and "?" in full_bot_reply:
+                        print("🛡️ [Transfer Blocked]: Sarah asked a follow-up question — keeping call open!", flush=True)
+                        action_tag = None
+
+                    # Never transfer on a truncated 1-3 word fragment (e.g. "you've") — always deliver a clean handoff sentence!
+                    if action_tag == "TRANSFER" and len(full_bot_reply.split()) < 5 and not cancel_current_turn.is_set():
+                        handoff = "Please hold on the line with me for just one moment while I connect your line to our senior specialist to finalize your upgrade."
+                        print(f"🛡️ [Transfer Handoff Completed]: Short transfer fragment '{full_bot_reply}' -> appending handoff!", flush=True)
+                        await _synthesize_and_stream(websocket, handoff, cancel_current_turn)
+                        full_bot_reply = handoff
+
+                    print(f"?? [Sarah Full Response]: \"{full_bot_reply}\"\n", flush=True)
+                    session.history.append({"role": "assistant", "content": full_bot_reply})
+                    session.transcripts.append({"speaker": "bot", "text": full_bot_reply, "time": time.time()})
+
+                    # Send turn_complete ONLY AFTER all audio has been synthesized and sent down the pipe!
+                    await websocket.send_json({
+                        "type": "turn_complete",
+                        "full_reply": full_bot_reply,
+                        "action_tag": action_tag,
+                        "turn": session.active_turn
+                    })
+
+    except WebSocketDisconnect:
+        print(f"🔴 [Client Disconnected] Session ID: {call_id}", flush=True)
+    except Exception as e:
+        print(f"Error in websocket loop: {e}", flush=True)
+    finally:
+        SESSIONS.pop(call_id, None)
+        print(f"🧹 [Session Purged from RAM] ID: {call_id}", flush=True)
+
+def clean_speech_text(text: str) -> str:
+    """Removes all markdown syntax, bullet points, headers, and brackets for smooth natural TTS speech."""
+    t = text
+    # Remove markdown bold/italics: **text**, *text*, __text__, _text_
+    t = re.sub(r'[*_]{1,3}', '', t)
+    # Remove markdown headers: #, ##, ###
+    t = re.sub(r'#+\s*', '', t)
+    # Remove leading markdown bullet points like "- Apple" or "* Apple" or "1. Apple"
+    t = re.sub(r'^\s*[-*•]\s+', '', t, flags=re.MULTILINE)
+    t = re.sub(r'^\s*\d+\.\s+', '', t, flags=re.MULTILINE)
+    # Replace exclamation marks with periods
+    t = t.replace('!', '.')
+    # Replace multiple hyphens/dashes with a single comma
+    t = re.sub(r'\s+[-–—]+\s+', ', ', t)
+    # Pronounce Canadian postal codes & province cleanly in F5-TTS (prevents slurring "M4W1G9")
+    t = re.sub(r'\bToronto,\s*ON\b', 'Toronto, Ontario', t, flags=re.IGNORECASE)
+    t = re.sub(r'\bM4W\s*1G9\b', 'M four W, one G nine', t, flags=re.IGNORECASE)
+    t = re.sub(r'\bH3E\s*3B3\b', 'H three E, three B three', t, flags=re.IGNORECASE)
+    t = re.sub(r'\bV6B\s*0M3\b', 'V six B, zero M three', t, flags=re.IGNORECASE)
+    # Fix missing spaces before digits (e.g. 'with150' -> 'with 150', 'of5G' -> 'of 5G') while keeping 'S26'/'S25' intact
+    t = re.sub(r'([a-z]{2,})(\d)', r'\1 \2', t)
+    # Collapse multiple spaces or newlines into single spaces
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
+
+async def _fetch_tts_pcm(text: str, cancel_event: asyncio.Event):
+    """Synthesizes a single chunk via persistent keep-alive F5-TTS connection (1-at-a-time GPU semaphore to prevent multi-chunk CUDA contention)."""
+    if cancel_event.is_set():
+        return None
+    try:
+        clean_text = clean_speech_text(text)
+        if not clean_text:
+            return None
+        async with get_f5_semaphore():
+            if cancel_event.is_set():
+                return None
+            t0 = time.time()
+            client = get_f5_client()
+            res = await client.post(
+                F5_TTS_URL,
+                json={"gen_text": clean_text, "nfe_step": 6, "speed": 0.70}
+            )
+            if res.status_code == 200 and not cancel_event.is_set():
+                wav_bytes = res.content
+                tts_ms = (time.time() - t0) * 1000
+                print(f"⚡ [F5-TTS Synthesized in {tts_ms:.0f}ms]: \"{clean_text}\"", flush=True)
+                with io.BytesIO(wav_bytes) as bio:
+                    data, sr = sf.read(bio, dtype="int16")
+                    pcm_bytes = data.tobytes()
+                return (clean_text, pcm_bytes, tts_ms, sr)
+    except Exception as e:
+        print(f"TTS synthesis error for '{text}': {e}", flush=True)
+    return None
+
+async def _synthesize_and_stream(websocket: WebSocket, text: str, cancel_event: asyncio.Event):
+    """Direct single-chunk synthesis helper for fallback/handoff paths."""
+    result = await _fetch_tts_pcm(text, cancel_event)
+    if result and not cancel_event.is_set():
+        clean_text, pcm_bytes, tts_ms, sr = result
+        await websocket.send_json({
+            "type": "audio_start",
+            "kind": "tts_sentence",
+            "text": clean_text,
+            "tts_ms": tts_ms,
+            "sr": sr
+        })
+        await websocket.send_bytes(pcm_bytes)
+
+if __name__ == "__main__":
+    print("="*70, flush=True)
+    print("🚀 Starting Call Instance Server Engine on Port 8005...", flush=True)
+    print("="*70, flush=True)
+    uvicorn.run(app, host="0.0.0.0", port=8005)

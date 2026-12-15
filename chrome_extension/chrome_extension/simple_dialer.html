@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Call Status Test</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      text-align: center;
+      padding: 60px 20px;
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .box {
+      max-width: 450px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 30px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    }
+    h2 {
+      margin-bottom: 20px;
+    }
+    #call-status {
+      font-size: 32px;
+      font-weight: 800;
+      margin: 25px 0;
+      padding: 12px;
+      border-radius: 8px;
+      background: #e2e8f0;
+      color: #475569;
+    }
+    .btn-group {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+    }
+    button {
+      flex: 1;
+      font-size: 16px;
+      font-weight: 600;
+      padding: 14px 20px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .btn-call {
+      background: #10b981;
+      color: white;
+    }
+    .btn-hangup {
+      background: #ef4444;
+      color: white;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Call Status Test Page</h2>
+    
+    <!-- Monitored Status Element -->
+    <div id="call-status">Hangup</div>
+
+    <!-- 2 Normal Buttons to change text -->
+    <div class="btn-group">
+      <button class="btn-call" id="btn-on-call">Start Call ("On Call")</button>
+      <button class="btn-hangup" id="btn-hangup">End Call ("Hangup")</button>
+    </div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById("call-status");
+
+    document.getElementById("btn-on-call").addEventListener("click", () => {
+      statusEl.innerText = "On Call";
+      statusEl.style.background = "#d1fae5";
+      statusEl.style.color = "#065f46";
+    });
+
+    document.getElementById("btn-hangup").addEventListener("click", () => {
+      statusEl.innerText = "Hangup";
+      statusEl.style.background = "#e2e8f0";
+      statusEl.style.color = "#475569";
+    });
+  </script>
+</body>
+</html>

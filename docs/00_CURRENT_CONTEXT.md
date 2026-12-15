@@ -1,0 +1,65 @@
+# 00 — Current Project Context & Live State
+
+> **Last Verified State:** December 15, 2026  
+> **Primary Workspace Path:** `E:\laragon\www\python_app (1)` *(Windows directory junction `C:\laragon\www\python_app (1)` ↔ `E:\laragon\www\python_app (1)` active)*
+
+---
+
+## 1. Active Infrastructure & Coordinates
+
+### Tier 2 — RunPod GPU Server
+- **SSH Target:** `ssh root@149.36.0.35 -p 33233 -i ~/.ssh/id_ed25519`
+- **GPU:** NVIDIA GeForce RTX 4090 (23,028 MiB VRAM; ~18,648 MiB used with ~4.38 GB headroom)
+- **Persistent Storage:** `/workspace` network volume (models, scripts, logs, 63 interjection `.wav` clips)
+- **Fast Local Cache:** `/opt/hf_cache` NVMe cache for F5-TTS + Vocos (`HF_HUB_OFFLINE=1` to avoid network FUSE lock stalls)
+
+| Port | Service | Script / Binary | Key Runtime Settings |
+| :--- | :--- | :--- | :--- |
+| **8000** | **vLLM LLM Engine** | `/workspace/venv_llm/bin/python3 -m vllm.entrypoints.openai.api_server` | Model `/workspace/models/Qwen2.5-14B-Instruct-AWQ`, served as `qwen-llm`, `--gpu-memory-utilization 0.66`, `--max-model-len 8192`, `--enable-prefix-caching`, `--compilation-config '{"cudagraph_capture_sizes":[1,2,4,8]}'` (`~73–84+ tok/s`) |
+| **8004** | **F5-TTS Voice Cloner** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py` | Offline `/opt/hf_cache`, smart pace (`<=0.56` on `>=2` commas, `<=0.62` `<55` chars, `0.70` default), `90ms` ending tail, `22ms` raised-cosine fade-out |
+| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (CUDA FP16 + VAD), `63` emotional interjections in RAM, `0ms` pre-LLM reaction dispatcher, `asyncio.Semaphore(1)` on F5-TTS, `"zero down payment"`, `"Toronto, Ontario"` postal TTS (`M four W, one G nine`), full `[` hold & `\[[^\]]*\]` strip guard |
+
+> **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`209.170.80.132:21513`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Note that `/opt/hf_cache` lives in container storage (unlike `/workspace`), so if a brand-new container restarts on the `/workspace` volume, check whether `/opt/hf_cache/hub` exists or re-populate it from `/workspace/models/huggingface_cache`.
+
+### Tier 1 — Laravel CMS
+- **Live URL:** `https://sales-agent.developers.ink`
+- **Active Default Bot ID:** `720491` (**Sarah — Rogers**)
+- **Seeded Campaigns & Bots** (from `BotSystemSeeder.php`):
+  - **Rogers & Fido:** `720491` (Sarah), `842915` (Hina), `614205` (Warm Closer)
+  - **Bell & Virgin:** `720492` (Sarah), `842916` (Hina), `614206` (Warm Closer)
+  - **Telus & Koodo:** `720493` (Sarah), `842917` (Hina), `614207` (Warm Closer)
+
+### Tier 3 — Windows Client & Latest Build
+- **Latest Release:** `python_app/dist/SarahAgent_v2.4.zip` (`170.7 MB`, built Dec 15, 2026)
+- **Executable:** `python_app/dist/SarahAgent/SarahAgent.exe` (`42.44 MB`)
+- **Pre-Configured for Client PCs:** [config.json](file:///E:/laragon/www/python_app%20(1)/python_app/config.json) (`149.36.0.35:33233`, `Bot #720491`) + `DELL` SSH key [id_ed25519](file:///E:/laragon/www/python_app%20(1)/python_app/id_ed25519) (`F576CB3C...`). Notice `id_ed25519` and `.env` are excluded from Git via `.gitignore`.
+
+---
+
+## 2. Live Verification Benchmarks (Last Run Dec 9, 2026)
+
+1. **10-Turn Deep Stress Call:** **`10 / 10` CLEAN** (0 truncations, 0 HTTP `400` errors)
+   - New system prompt size: **`4,977` / `8,192` tokens** (leaving **`3,215` free conversation tokens**, comfortably handling 30+ turns with the `-16` message sliding window).
+   - Multi-turn progression verified through greeting → "already have our same plan" family pivot → Caller ID FAQ → Fido/Rogers FAQ → phone model catalog → invalid color rejection (Cosmic Orange on 18 Pro Max) → `512 GB` storage pricing (`$35 + $20 = $55`) → `3–4` day free shipping → Burgundy `[TRANSFER]`.
+2. **Full 53-Check Automated QA Suite:** **`52 / 53` PASSED**
+   - **26 / 26** Live Laravel FAQs (`100%`)
+   - **22 / 22** Multi-Turn Call Scenarios (`100%`)
+   - **4 / 5** Abbas CSV FAQs (`CSV01`, `CSV02`, `CSV03`, `CSV05` passed)
+3. **F5-TTS Semaphore + Chunking Speed Check:**
+   - Chunk 1 wall time reduced from **`2,172ms` → `295ms`** (**7.4x faster**) after adding `_F5_SEMAPHORE = asyncio.Semaphore(1)`.
+
+---
+
+## 3. Open Known Edge Cases / Next Polish Items
+
+These minor items were observed in our last QA pass and are good candidates if further polish is requested:
+
+1. **`CSV04` ("I recently bought an iPhone 17 Pro"):**
+   - Occasionally triggers the Laravel FAQ #22 family-member pivot (*"Already has same plan, have a new phone, or recently upgraded"*) instead of the Abbas CSV rule (*"replace old device at no extra cost + lower monthly bill"*).
+   - *Cause:* Conflict between live Laravel FAQ #22 wording and the Abbas CSV bullet in `build_system_prompt()`.
+2. **Unlisted / Leaked Bracket Tags:** Fixed via streaming `[` hold (`< 180` chars) and `\[[^\]]*\]` strip guard in `call_instance_server.py`.
+3. **`is_speaker_echo()` Divergence Between Server & Client:**
+   - `python_app/call_instance_server.py` has the upgraded verbatim echo detector (`4`/`7` word sliding checks against both `greeting` and `prev_bot_msg`).
+   - `python_app/local_agent.py` still runs its own local `is_speaker_echo()` on `stt_result` (`lines 720–740`) containing `"250 gigs of data"` / `"which phone brand do you normally prefer"`. Keeping both aligned prevents any edge-case false suppressions.
+4. **Laravel DB Reseed Caution (`knowledge_bases` vs `scripts.faqs`):**
+   - Re-running `BotSystemSeeder` updates `scripts.faqs` to 26 items (with legacy `250GB` strings in `BotSystemSeeder.php`, which `call_instance_server.py` normalizes to `150 GB` at runtime). Any separate rows stored in `knowledge_bases` must not be accidentally wiped without re-importing Abbas's CSV. Therefore, Abbas's key rules (`150 GB`, `5G Plus Unlimited`, `512 GB = $35/$55`, `1 TB = $40/$60`, `$20` plan-only, `3–4` working days, spouse/courier pickup, exact colors) are also baked directly into `call_instance_server.py`.

@@ -1,0 +1,12 @@
+{
+  "laravel_url": "https://sales-agent.developers.ink",
+  "runpod_ws_url": "ws://127.0.0.1:8005/ws_call",
+  "runpod_tts_url": "http://127.0.0.1:8004/tts",
+  "default_bot_id": "720491",
+  "vicidial_port": 8765,
+  "auto_ssh_tunnel": true,
+  "ssh_host": "149.36.0.35",
+  "ssh_port": 33233,
+  "ssh_user": "root",
+  "ssh_key_file": "id_ed25519"
+}

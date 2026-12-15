@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Dynamic Solutions SMS</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card-bg: #151f33;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --rogers-red: #e31837;
+      --green: #10b981;
+      --yellow: #f59e0b;
+      --blue: #38bdf8;
+      --border: rgba(255, 255, 255, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      width: 320px;
+      background-color: var(--bg);
+      color: var(--text);
+      padding: 14px;
+      font-size: 13px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h1 {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .dot.connected {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    .dot.disconnected {
+      background: var(--rogers-red);
+      box-shadow: 0 0 8px var(--rogers-red);
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 13px;
+      margin-bottom: 10px;
+    }
+
+    .label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+
+    /* Master Toggle Switch */
+    .toggle-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.2s ease;
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    .toggle-card.disabled {
+      background: rgba(239, 68, 68, 0.06);
+      border-color: rgba(239, 68, 68, 0.25);
+    }
+
+    .switch-ui {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      background: #10b981;
+      border-radius: 14px;
+      transition: background 0.25s ease;
+      flex-shrink: 0;
+    }
+
+    .switch-ui::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 22px;
+      width: 20px;
+      height: 20px;
+      background: white;
+      border-radius: 50%;
+      transition: left 0.25s ease;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    }
+
+    .toggle-card.disabled .switch-ui {
+      background: #475569;
+    }
+
+    .toggle-card.disabled .switch-ui::after {
+      left: 2px;
+    }
+
+    .toggle-info h3 {
+      font-size: 13px;
+      font-weight: 700;
+      color: #34d399;
+      margin-bottom: 2px;
+    }
+
+    .toggle-card.disabled .toggle-info h3 {
+      color: #f87171;
+    }
+
+    .toggle-info p {
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .call-state-display {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .state-on-call {
+      color: var(--green);
+    }
+
+    .state-hangup {
+      color: var(--text-muted);
+    }
+
+    .state-disabled {
+      color: #64748b;
+      font-style: italic;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    button {
+      flex: 1;
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+
+    .btn-green {
+      background: rgba(16, 185, 129, 0.15);
+      color: #34d399;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .btn-green:hover {
+      background: rgba(16, 185, 129, 0.3);
+    }
+
+    .btn-red {
+      background: rgba(239, 68, 68, 0.15);
+      color: #f87171;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .btn-red:hover {
+      background: rgba(239, 68, 68, 0.3);
+    }
+
+    .btn-snap {
+      width: 100%;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--blue);
+      border-color: rgba(56, 189, 248, 0.35);
+      padding: 9px 12px;
+      font-size: 12px;
+    }
+
+    .btn-snap:hover {
+      background: rgba(56, 189, 248, 0.28);
+    }
+
+    .footer-links {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 10px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-group">
+      <img src="icons/icon-48.png" style="width:24px; height:24px; border-radius:6px; object-fit:contain;" alt="Logo">
+      <div>
+        <h1>Dynamic Solutions SMS</h1>
+        <span style="font-size:9.5px; color:#94a3b8; display:block; line-height:1;">(Sales Management System)</span>
+      </div>
+    </div>
+    <div class="status-badge" id="agent-status-badge">
+      <span class="dot" id="agent-dot"></span>
+      <span id="agent-status-text">Checking...</span>
+    </div>
+  </header>
+
+  <!-- Master ON / OFF Toggle -->
+  <div class="card toggle-card" id="master-toggle-btn" title="Click to toggle extension ON or OFF">
+    <div class="toggle-info">
+      <h3 id="toggle-status-title">⚡ Sync Active</h3>
+      <p id="toggle-status-desc">Automated dialer detection active</p>
+    </div>
+    <div class="switch-ui" id="switch-indicator"></div>
+  </div>
+
+  <div class="card">
+    <div class="label">Live Call State</div>
+    <div class="call-state-display" id="call-state-display">
+      <span id="state-text" class="state-hangup">⚪ Idle / Ready</span>
+    </div>
+  </div>
+
+  <!-- Live Dialer DOM Snapshot Tool -->
+  <div class="card" style="border-color: rgba(56, 189, 248, 0.3); background: rgba(56, 189, 248, 0.05);">
+    <div class="label" style="color: #38bdf8;">📸 Live Dialer Diagnostics</div>
+    <p style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">
+      Takes snapshot of real dialer HTML, forms & buttons. (Shortcut: <strong style="color:#fff;">Ctrl+Shift+S</strong>)
+    </p>
+    <button class="btn-snap" id="btn-snap-dialer">
+      📸 Take Live Dialer Snapshot
+    </button>
+    <div id="snapshot-status" style="font-size:11px; color:#94a3b8; margin-top:6px; text-align:center; min-height:16px;"></div>
+  </div>
+
+  <div class="card">
+    <div class="label">Manual Simulator Test</div>
+    <div class="btn-row">
+      <button class="btn-green" id="btn-sim-oncall">🟢 "On Call"</button>
+      <button class="btn-red" id="btn-sim-hangup">🛑 "Hangup"</button>
+    </div>
+  </div>
+
+  <div class="footer-links" style="justify-content: center;">
+    <span style="color: var(--text-muted);">AI Agent • Port 8765</span>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

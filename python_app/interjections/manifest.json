@@ -1,0 +1,569 @@
+[
+  {
+    "code": "ack_mhm_neutral",
+    "text": "Uh-huh.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "neutral, natural acknowledgment",
+    "file": "ack_mhm_neutral.wav",
+    "id": 1
+  },
+  {
+    "code": "ack_mhm_warm",
+    "text": "Uh-huh, yeah.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "friendly and warm acknowledgment",
+    "file": "ack_mhm_warm.wav",
+    "id": 2
+  },
+  {
+    "code": "ack_aha",
+    "text": "Ah, yes.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "understanding something",
+    "file": "ack_aha.wav",
+    "id": 3
+  },
+  {
+    "code": "ack_ah_okay",
+    "text": "Ah, okay.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "understanding",
+    "file": "ack_ah_okay.wav",
+    "id": 4
+  },
+  {
+    "code": "ack_right",
+    "text": "Right.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "casual acknowledgment",
+    "file": "ack_right.wav",
+    "id": 5
+  },
+  {
+    "code": "ack_okay",
+    "text": "Okay.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "friendly acknowledgment",
+    "file": "ack_okay.wav",
+    "id": 6
+  },
+  {
+    "code": "ack_i_see",
+    "text": "I see...",
+    "category": "A. Acknowledgment",
+    "speed": 0.4,
+    "desc": "expressive acknowledgment",
+    "file": "ack_i_see.wav",
+    "id": 7
+  },
+  {
+    "code": "ack_got_it",
+    "text": "Got it.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "confident acknowledgment",
+    "file": "ack_got_it.wav",
+    "id": 8
+  },
+  {
+    "code": "agr_exactly",
+    "text": "Exactly.",
+    "category": "B. Agreement",
+    "speed": 0.42,
+    "desc": "confident agreement",
+    "file": "agr_exactly.wav",
+    "id": 9
+  },
+  {
+    "code": "agr_absolutely",
+    "text": "Absolutely.",
+    "category": "B. Agreement",
+    "speed": 0.44,
+    "desc": "enthusiastic agreement",
+    "file": "agr_absolutely.wav",
+    "id": 10
+  },
+  {
+    "code": "agr_sure",
+    "text": "Sure.",
+    "category": "B. Agreement",
+    "speed": 0.42,
+    "desc": "friendly agreement",
+    "file": "agr_sure.wav",
+    "id": 11
+  },
+  {
+    "code": "agr_definitely",
+    "text": "Definitely.",
+    "category": "B. Agreement",
+    "speed": 0.42,
+    "desc": "confident agreement",
+    "file": "agr_definitely.wav",
+    "id": 12
+  },
+  {
+    "code": "agr_thats_right",
+    "text": "That's right.",
+    "category": "B. Agreement",
+    "speed": 0.42,
+    "desc": "conversational agreement",
+    "file": "agr_thats_right.wav",
+    "id": 13
+  },
+  {
+    "code": "agr_of_course",
+    "text": "Of course.",
+    "category": "B. Agreement",
+    "speed": 0.42,
+    "desc": "warm agreement",
+    "file": "agr_of_course.wav",
+    "id": 14
+  },
+  {
+    "code": "thk_hmm",
+    "text": "Hmm...",
+    "category": "C. Thinking",
+    "speed": 0.38,
+    "desc": "thinking",
+    "file": "thk_hmm.wav",
+    "id": 15
+  },
+  {
+    "code": "thk_well",
+    "text": "Well...",
+    "category": "C. Thinking",
+    "speed": 0.38,
+    "desc": "considering an answer",
+    "file": "thk_well.wav",
+    "id": 16
+  },
+  {
+    "code": "thk_let_me_think",
+    "text": "Let me think...",
+    "category": "C. Thinking",
+    "speed": 0.4,
+    "desc": "thoughtful",
+    "file": "thk_let_me_think.wav",
+    "id": 17
+  },
+  {
+    "code": "thk_lets_see",
+    "text": "Let's see...",
+    "category": "C. Thinking",
+    "speed": 0.4,
+    "desc": "analytical",
+    "file": "thk_lets_see.wav",
+    "id": 18
+  },
+  {
+    "code": "thk_one_moment",
+    "text": "One moment, please...",
+    "category": "C. Thinking",
+    "speed": 0.4,
+    "desc": "polite and natural",
+    "file": "thk_one_moment.wav",
+    "id": 19
+  },
+  {
+    "code": "sur_oh",
+    "text": "Oh...",
+    "category": "D. Surprise & Interest",
+    "speed": 0.4,
+    "desc": "mild surprise",
+    "file": "sur_oh.wav",
+    "id": 20
+  },
+  {
+    "code": "sur_really",
+    "text": "Really?",
+    "category": "D. Surprise & Interest",
+    "speed": 0.42,
+    "desc": "curious interest",
+    "file": "sur_really.wav",
+    "id": 21
+  },
+  {
+    "code": "sur_oh_wow",
+    "text": "Oh, wow.",
+    "category": "D. Surprise & Interest",
+    "speed": 0.42,
+    "desc": "genuine excitement",
+    "file": "sur_oh_wow.wav",
+    "id": 22
+  },
+  {
+    "code": "sur_interesting",
+    "text": "Interesting.",
+    "category": "D. Surprise & Interest",
+    "speed": 0.4,
+    "desc": "curious and engaged",
+    "file": "sur_interesting.wav",
+    "id": 23
+  },
+  {
+    "code": "sur_is_that_so",
+    "text": "Is that so?",
+    "category": "D. Surprise & Interest",
+    "speed": 0.42,
+    "desc": "natural curiosity",
+    "file": "sur_is_that_so.wav",
+    "id": 24
+  },
+  {
+    "code": "emp_i_understand",
+    "text": "I understand.",
+    "category": "E. Empathy",
+    "speed": 0.4,
+    "desc": "sincere and calm",
+    "file": "emp_i_understand.wav",
+    "id": 25
+  },
+  {
+    "code": "emp_see_what_you_mean",
+    "text": "I see what you mean.",
+    "category": "E. Empathy",
+    "speed": 0.4,
+    "desc": "understanding",
+    "file": "emp_see_what_you_mean.wav",
+    "id": 26
+  },
+  {
+    "code": "emp_that_makes_sense",
+    "text": "That makes sense.",
+    "category": "E. Empathy",
+    "speed": 0.4,
+    "desc": "supportive",
+    "file": "emp_that_makes_sense.wav",
+    "id": 27
+  },
+  {
+    "code": "emp_completely_understand",
+    "text": "I completely understand.",
+    "category": "E. Empathy",
+    "speed": 0.4,
+    "desc": "empathetic",
+    "file": "emp_completely_understand.wav",
+    "id": 28
+  },
+  {
+    "code": "emp_thats_understandable",
+    "text": "That's understandable.",
+    "category": "E. Empathy",
+    "speed": 0.4,
+    "desc": "reassuring",
+    "file": "emp_thats_understandable.wav",
+    "id": 29
+  },
+  {
+    "code": "trn_alright",
+    "text": "Alright.",
+    "category": "F. Transitions",
+    "speed": 0.42,
+    "desc": "friendly transition",
+    "file": "trn_alright.wav",
+    "id": 30
+  },
+  {
+    "code": "trn_so",
+    "text": "So...",
+    "category": "F. Transitions",
+    "speed": 0.38,
+    "desc": "natural continuation",
+    "file": "trn_so.wav",
+    "id": 31
+  },
+  {
+    "code": "trn_now",
+    "text": "Now...",
+    "category": "F. Transitions",
+    "speed": 0.38,
+    "desc": "introducing next point",
+    "file": "trn_now.wav",
+    "id": 32
+  },
+  {
+    "code": "trn_anyway",
+    "text": "Anyway...",
+    "category": "F. Transitions",
+    "speed": 0.4,
+    "desc": "transitioning topics",
+    "file": "trn_anyway.wav",
+    "id": 33
+  },
+  {
+    "code": "trn_move_forward",
+    "text": "Let's move forward.",
+    "category": "F. Transitions",
+    "speed": 0.42,
+    "desc": "confident transition",
+    "file": "trn_move_forward.wav",
+    "id": 34
+  },
+  {
+    "code": "ack_cool",
+    "text": "Cool...",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "casual, warm approval",
+    "file": "ack_cool.wav",
+    "id": 35
+  },
+  {
+    "code": "ack_awesome",
+    "text": "Awesome.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "enthusiastic approval",
+    "file": "ack_awesome.wav",
+    "id": 36
+  },
+  {
+    "code": "ack_great",
+    "text": "Great.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "positive acknowledgment",
+    "file": "ack_great.wav",
+    "id": 37
+  },
+  {
+    "code": "ack_perfect",
+    "text": "Perfect.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "positive confirmation",
+    "file": "ack_perfect.wav",
+    "id": 38
+  },
+  {
+    "code": "ack_fantastic",
+    "text": "Fantastic.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "warm excitement",
+    "file": "ack_fantastic.wav",
+    "id": 39
+  },
+  {
+    "code": "ack_sounds_good",
+    "text": "Sounds good.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "casual agreement",
+    "file": "ack_sounds_good.wav",
+    "id": 40
+  },
+  {
+    "code": "ack_glad_to_hear",
+    "text": "Glad to hear that.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "friendly rapport builder",
+    "file": "ack_glad_to_hear.wav",
+    "id": 41
+  },
+  {
+    "code": "ack_no_worries",
+    "text": "No worries.",
+    "category": "E. Empathy",
+    "speed": 0.42,
+    "desc": "relaxed reassurance",
+    "file": "ack_no_worries.wav",
+    "id": 42
+  },
+  {
+    "code": "ack_sure_thing",
+    "text": "Sure thing.",
+    "category": "B. Agreement",
+    "speed": 0.42,
+    "desc": "willing agreement",
+    "file": "ack_sure_thing.wav",
+    "id": 43
+  },
+  {
+    "code": "ack_gotcha",
+    "text": "Gotcha.",
+    "category": "A. Acknowledgment",
+    "speed": 0.42,
+    "desc": "quick understanding",
+    "file": "ack_gotcha.wav",
+    "id": 44
+  },
+  {
+    "code": "ack_makes_sense",
+    "text": "Makes sense.",
+    "category": "E. Empathy",
+    "speed": 0.42,
+    "desc": "understanding",
+    "file": "ack_makes_sense.wav",
+    "id": 45
+  },
+  {
+    "code": "ack_yes",
+    "text": "Yes...",
+    "category": "A. Acknowledgment",
+    "speed": 0.45,
+    "desc": "attentive listening prompt",
+    "file": "ack_yes.wav",
+    "id": 46
+  },
+  {
+    "code": "ack_go_ahead",
+    "text": "Go ahead.",
+    "category": "A. Acknowledgment",
+    "speed": 0.45,
+    "desc": "encouraging customer to speak",
+    "file": "ack_go_ahead.wav",
+    "id": 47
+  },
+  {
+    "code": "emo_love_to_hear",
+    "text": "Oh, love to hear that.",
+    "category": "G. Warm Rapport",
+    "speed": 0.66,
+    "desc": "warm friendly rapport",
+    "file": "emo_love_to_hear.wav",
+    "id": 48
+  },
+  {
+    "code": "emo_aw_awesome",
+    "text": "That's awesome.",
+    "category": "G. Warm Rapport",
+    "speed": 0.66,
+    "desc": "warm cheerful approval",
+    "file": "emo_aw_awesome.wav",
+    "id": 49
+  },
+  {
+    "code": "emo_nice_choice",
+    "text": "Nice choice.",
+    "category": "H. Excited",
+    "speed": 0.66,
+    "desc": "excited delighted choice",
+    "file": "emo_nice_choice.wav",
+    "id": 50
+  },
+  {
+    "code": "emo_love_that_one",
+    "text": "I love that one.",
+    "category": "H. Excited",
+    "speed": 0.68,
+    "desc": "enthusiastic approval",
+    "file": "emo_love_that_one.wav",
+    "id": 51
+  },
+  {
+    "code": "emo_ooh_great_q",
+    "text": "Ooh, great question.",
+    "category": "I. Curious",
+    "speed": 0.66,
+    "desc": "engaged curious reaction",
+    "file": "emo_ooh_great_q.wav",
+    "id": 52
+  },
+  {
+    "code": "emo_good_question",
+    "text": "Good question.",
+    "category": "I. Curious",
+    "speed": 0.64,
+    "desc": "attentive curious reaction",
+    "file": "emo_good_question.wav",
+    "id": 53
+  },
+  {
+    "code": "emo_totally_get_it",
+    "text": "Oh, totally get it.",
+    "category": "E. Empathy",
+    "speed": 0.62,
+    "desc": "warm understanding empathy",
+    "file": "emo_totally_get_it.wav",
+    "id": 54
+  },
+  {
+    "code": "emo_no_worries_all",
+    "text": "No worries at all.",
+    "category": "E. Empathy",
+    "speed": 0.64,
+    "desc": "relaxed warm reassurance",
+    "file": "emo_no_worries_all.wav",
+    "id": 55
+  },
+  {
+    "code": "emo_totally_hear_you",
+    "text": "I totally hear you.",
+    "category": "E. Empathy",
+    "speed": 0.62,
+    "desc": "deep sincere empathy",
+    "file": "emo_totally_hear_you.wav",
+    "id": 56
+  },
+  {
+    "code": "emo_fair_enough",
+    "text": "Fair enough.",
+    "category": "E. Empathy",
+    "speed": 0.62,
+    "desc": "calm respectful empathy",
+    "file": "emo_fair_enough.wav",
+    "id": 57
+  },
+  {
+    "code": "emo_my_apologies",
+    "text": "Oh, my apologies.",
+    "category": "J. Clarification",
+    "speed": 0.62,
+    "desc": "polite warm apology",
+    "file": "emo_my_apologies.wav",
+    "id": 58
+  },
+  {
+    "code": "emo_ah_gotcha",
+    "text": "Ah, gotcha.",
+    "category": "J. Clarification",
+    "speed": 0.64,
+    "desc": "friendly realization",
+    "file": "emo_ah_gotcha.wav",
+    "id": 59
+  },
+  {
+    "code": "emo_right_of_course",
+    "text": "Oh, right, of course.",
+    "category": "J. Clarification",
+    "speed": 0.64,
+    "desc": "warm polite clarification",
+    "file": "emo_right_of_course.wav",
+    "id": 60
+  },
+  {
+    "code": "emo_oh_really",
+    "text": "Oh, really?",
+    "category": "D. Surprise & Interest",
+    "speed": 0.64,
+    "desc": "curious warm surprise",
+    "file": "emo_oh_really.wav",
+    "id": 61
+  },
+  {
+    "code": "emo_oh_for_sure",
+    "text": "Oh, for sure.",
+    "category": "K. Casual Warm",
+    "speed": 0.66,
+    "desc": "warm casual agreement",
+    "file": "emo_oh_for_sure.wav",
+    "id": 62
+  },
+  {
+    "code": "emo_totally",
+    "text": "Totally.",
+    "category": "K. Casual Warm",
+    "speed": 0.64,
+    "desc": "friendly modern agreement",
+    "file": "emo_totally.wav",
+    "id": 63
+  }
+]

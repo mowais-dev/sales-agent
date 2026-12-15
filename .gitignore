@@ -1,0 +1,57 @@
+# =====================================================================
+# Secrets, Keys & Machine-Local Configs (NEVER commit to Git)
+# =====================================================================
+python_app/id_ed25519
+python_app/*.pem
+python_app/*.key
+python_app/.env
+python_app/api.txt
+python_app/app_config.json
+python_app/active_bot_cache.json
+laravel_app/.env
+laravel_app/.env.backup
+laravel_app/.env.production
+*.pem
+*.key
+
+# =====================================================================
+# PyInstaller Build Outputs, Releases & Python Caches
+# =====================================================================
+python_app/build/
+python_app/dist/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# =====================================================================
+# Runtime Logs, Snapshots, Temp Recordings & Local Databases
+# =====================================================================
+*.log
+*.sqlite
+*.sqlite3
+laravel_app/database/*.sqlite*
+python_app/dialer_snapshot.*
+
+# =====================================================================
+# Laravel Dependencies & Caches
+# =====================================================================
+laravel_app/vendor/
+laravel_app/node_modules/
+laravel_app/public/build/
+laravel_app/public/hot
+laravel_app/public/storage
+laravel_app/storage/*.key
+laravel_app/bootstrap/cache/*.php
+
+# =====================================================================
+# OS & IDE Files
+# =====================================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+.cursor/
