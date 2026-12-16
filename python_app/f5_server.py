@@ -38,21 +38,21 @@ class TTSRequest(BaseModel):
     ref_text: Optional[str] = None
     gen_text: str
     nfe_step: Optional[int] = 8
-    speed: Optional[float] = 0.70
+    speed: Optional[float] = 0.63
 
 def _compute_effective_speed(clean_text: str, requested_speed: float) -> float:
     """
-    Prevents F5-TTS from rushing through comma-heavy color/model lists and short phrases.
-    F5-TTS derives output duration from character length / speed, so multi-syllable lists
-    like 'Burgundy, Glacier, Silver, and Black.' compress too tightly at normal speed.
+    Prevents F5-TTS from rushing through explanations, comma-heavy color/model lists, and short phrases.
+    F5-TTS derives output duration from character length / speed, so calm Canadian pacing (~0.63 base)
+    keeps explanations clear and unhurried while lists breathe comfortably at <=0.55.
     """
     comma_cnt = clean_text.count(",")
     if comma_cnt >= 2:
         # Color / device lists need extra breathing room for commas & multi-syllable names
-        return min(requested_speed, 0.56)
+        return min(requested_speed, 0.55)
     if len(clean_text) < 55:
         # Short phrases / questions also tend to rush in F5-TTS
-        return min(requested_speed, 0.62)
+        return min(requested_speed, 0.58)
     return requested_speed
 
 @app.post("/tts")
@@ -61,7 +61,7 @@ def tts_endpoint(req: TTSRequest):
     ref_text = req.ref_text if req.ref_text else DEFAULT_REF_TEXT
 
     clean_text = req.gen_text.strip()
-    base_speed = req.speed or 0.70
+    base_speed = req.speed or 0.63
     speed = _compute_effective_speed(clean_text, base_speed)
     nfe = req.nfe_step or 8
     cache_key = (ref_file, clean_text, nfe, round(speed, 3))

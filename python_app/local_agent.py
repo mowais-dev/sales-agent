@@ -34,7 +34,7 @@ try:
 except ImportError:
     certifi = None
 
-AGENT_VERSION = "v2.1"
+AGENT_VERSION = "v2.5"
 LAST_LARAVEL_ERROR = ""
 
 def _safe_urlopen(req, timeout=10.0):
@@ -367,14 +367,14 @@ SAMPLE_RATE_IN = 16000    # 16kHz for Whisper
 SAMPLE_RATE_OUT = 48000   # Native 48kHz for WASAPI & WebRTC phone line
 CHUNK_SIZE_IN = 1024      # chunk size
 VAD_ENERGY_THRESHOLD = 0.012  # Sensitive RMS threshold for telephone caller audio (cable noise floor ~0.006-0.008)
-VAD_SILENCE_TIMEOUT = 0.65    # Fallback timeout if Smart Turn is unavailable
-SMART_TURN_MIN_SILENCE = 0.45 # 450ms natural conversational pause (allows human breath between clauses like 'I am fine... how are you')
-SMART_TURN_MAX_SILENCE = 1.20 # 1.20s generous window when caller is hesitating, thinking, or pausing
+VAD_SILENCE_TIMEOUT = 0.90    # Fallback timeout if Smart Turn is unavailable
+SMART_TURN_MIN_SILENCE = 0.72 # 720ms minimum pause before Smart Turn check so callers finish multi-part questions
+SMART_TURN_MAX_SILENCE = 1.85 # 1.85s patient grace window when Smart Turn sees caller paused mid-thought
 
 # Load Smart Turn v3.2 ONNX for intelligent conversational turn detection
 try:
     from smart_turn import SmartTurnDetector
-    SMART_TURN_DETECTOR = SmartTurnDetector(threshold=0.40)
+    SMART_TURN_DETECTOR = SmartTurnDetector(threshold=0.65)
 except Exception as _st_err:
     print(f"⚠️ [Smart Turn] Could not load SmartTurnDetector: {_st_err}. Falling back to standard VAD.")
     SMART_TURN_DETECTOR = None
@@ -718,24 +718,20 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
     return ear_idx, mouth_idx, mon_idx
 
 def is_speaker_echo(transcribed_text: str) -> bool:
-    """Detects if Whisper transcribed Sarah's own speech leaked from dialer sidetone."""
+    """Detects only unambiguous verbatim Sarah/Hina self-echo leaked from dialer sidetone (never suppresses caller questions about $50, Apple/Samsung, or Rogers)."""
     if not transcribed_text:
         return False
     t = re.sub(r'[^a-zA-Z0-9\s]', '', transcribed_text.lower()).strip()
     self_phrases = [
-        "this is sarah", "sarah calling", "is sarah calling", "my name is sarah",
-        "this is hina", "is hina calling", "hina calling you", "my name is hina",
-        "this is haina", "is haina calling", "haina calling you", "my name is haina",
-        "calling you from rogers", "calling from rogers", "calling you from telus",
-        "ok so my name is", "okay so my name is", "how are you doing today",
-        "im doing great thanks for asking", "doing great thanks for asking",
-        "the reason for my call", "reason for my call",
-        "exclusive loyalty promotion", "exclusive loyalty",
-        "250 gigs of data", "250 gb of data", "brand new cell phone",
-        "50 dollars a month", "zero down",
-        "which phone brand do you normally prefer",
-        "apple or samsung", "iphone or samsung",
-        "senior specialist", "connect your line"
+        "this is sarah", "my name is sarah",
+        "this is hina", "my name is hina",
+        "this is haina", "my name is haina",
+        "ok so my name is sarah", "okay so my name is sarah",
+        "ok so my name is hina", "okay so my name is hina",
+        "the reason for my call is that rogers is offering",
+        "the reason for my call is rogers exclusive",
+        "exclusive loyalty promotion a brand new cell phone",
+        "connect your line to our senior specialist to finalize"
     ]
     return any(p in t for p in self_phrases)
 
@@ -1325,6 +1321,7 @@ def _play_greeting_audio(text: str):
 
 async def _server_receiver_loop(ws, call_id: str):
     """Receives STT transcripts, 0ms interjections, and TTS audio chunks from RunPod."""
+    last_audio_kind = None
     try:
         async for msg in ws:
             if CALL_STOP_EVENT.is_set():
@@ -1355,6 +1352,7 @@ async def _server_receiver_loop(ws, call_id: str):
             mtype = data.get("type")
 
             if mtype == "stt_result":
+                last_audio_kind = None
                 txt = data.get("text", "")
                 ms = data.get("stt_ms", 0)
                 if txt:
@@ -1400,12 +1398,20 @@ async def _server_receiver_loop(ws, call_id: str):
                     ttft = data.get("ttft_ms", 0)
                     print(f"⚡ [0ms RAM Voice Interjection]: [{tag}] \"{txt}\" (Dispatched in {ttft:.1f}ms)", flush=True)
                     GUI_EVENT_QUEUE.put({"type": "transcript", "speaker": "interjection", "text": f"[{tag}] \"{txt}\"", "ttft": ttft})
+                    last_audio_kind = "interjection"
                 elif kind == "tts_sentence":
-                    txt = data.get("text")
+                    txt = data.get("text") or ""
                     ms = data.get("tts_ms", 0)
+                    # Insert a brief natural human breathing pause between interjection/sentences
+                    if last_audio_kind in ("interjection", "tts_sentence"):
+                        gap_sec = 0.14 if last_audio_kind == "interjection" else 0.21
+                        t_sr = AUDIO_CONFIG.get("mouth_sr", 44100)
+                        AUDIO_PLAYBACK_QUEUE.put(np.zeros(int(t_sr * gap_sec), dtype=np.float32))
+                    last_audio_kind = "tts_sentence"
                     print(f"🔊 [F5-TTS Chunk] ({ms:.0f}ms): \"{txt}\"", flush=True)
 
             elif mtype == "turn_complete":
+                last_audio_kind = None
                 full = data.get("full_reply", "")
                 tag = data.get("action_tag")
                 if full:
@@ -1625,7 +1631,7 @@ async def _mic_streaming_loop(ws, call_id: str):
         consecutive_barge_frames = 0
         pre_speech_ring = collections.deque(maxlen=6)  # ~380ms rolling buffer for soft word onsets
         turn_audio_buffer = []
-        smart_turn_checked = False
+        last_st_check_time = 0.0
 
         turn1_silence_start = None
         is_first_turn = True
@@ -1669,7 +1675,7 @@ async def _mic_streaming_loop(ws, call_id: str):
                 midcall_silence_start = None
                 is_speaking = False
                 turn_audio_buffer.clear()
-                smart_turn_checked = False
+                last_st_check_time = 0.0
                 last_speech_time = now
             else:
                 dyn_threshold = VAD_ENERGY_THRESHOLD
@@ -1678,14 +1684,14 @@ async def _mic_streaming_loop(ws, call_id: str):
             if not MONITOR_MUTED and rms > VAD_ENERGY_THRESHOLD:
                 MONITOR_CALLER_BUF.push(flat, actual_sr, MONITOR_STREAM_SR)
 
-            # 1. When bot is speaking in subsequent turns (Turn 2+): ONLY monitor for genuine customer barge-in
+            # 1. When bot is speaking in subsequent turns (Turn 2+): monitor continuously for customer barge-in
             if BOT_IS_TALKING.is_set():
                 if rms > dyn_threshold:
                     consecutive_barge_frames += 1
                     bot_speaking_duration = now - BOT_SPEECH_TIMESTAMP.get("start", 0)
 
-                    # Trigger Barge-in only if bot spoke >= 0.70s and human spoke >= 4 frames (~250ms)
-                    if bot_speaking_duration > 0.70 and consecutive_barge_frames >= 4:
+                    # Yield quickly (after 0.25s + 3 frames ~190ms) so callers asking follow-ups aren't talked over
+                    if bot_speaking_duration > 0.25 and consecutive_barge_frames >= 3:
                         print("\n⚡ [Barge-in Detected] Customer interrupted Sarah! Cutting bot audio...", flush=True)
                         STOP_PLAYBACK_EVENT.set()
                         while not AUDIO_PLAYBACK_QUEUE.empty():
@@ -1700,7 +1706,7 @@ async def _mic_streaming_loop(ws, call_id: str):
                         await ws.send(json.dumps({"action": "bargein"}))
                         is_speaking = True
                         turn_audio_buffer.clear()
-                        smart_turn_checked = False
+                        last_st_check_time = 0.0
                         turn_audio_buffer.append(chunk_16k)
                         turn1_silence_start = None
                         midcall_silence_start = None
@@ -1750,7 +1756,7 @@ async def _mic_streaming_loop(ws, call_id: str):
                 if not is_speaking:
                     is_speaking = True
                     turn_audio_buffer.clear()
-                    smart_turn_checked = False
+                    last_st_check_time = 0.0
                     print(f"\r🎙️ [Customer Speaking...] (RMS: {rms:.3f})   ", end="", flush=True)
                     # Flush pre-speech buffer so initial syllables ('H-', 'Y-') are never clipped
                     for p_chunk in pre_speech_ring:
@@ -1758,7 +1764,7 @@ async def _mic_streaming_loop(ws, call_id: str):
                         turn_audio_buffer.append(p_chunk)
                     pre_speech_ring.clear()
                 last_speech_time = time.time()
-                smart_turn_checked = False
+                last_st_check_time = 0.0
                 turn_audio_buffer.append(chunk_16k)
                 await ws.send(chunk_16k.tobytes())
             else:
@@ -1767,21 +1773,22 @@ async def _mic_streaming_loop(ws, call_id: str):
                 else:
                     await ws.send(chunk_16k.tobytes())
                     turn_audio_buffer.append(chunk_16k)
-                    silence_elapsed = time.time() - last_speech_time
+                    now_check = time.time()
+                    silence_elapsed = now_check - last_speech_time
 
                     # --- Smart Turn v3 Dynamic Turn Evaluation ---
                     if SMART_TURN_DETECTOR is not None:
-                        # 1. Quick evaluation: analyze intonation & acoustic closure
-                        # Turn 1 greeting reply uses 650ms to allow 'I am fine... how are you', subsequent turns use 450ms
+                        # Turn 1 greeting reply uses 650ms; subsequent Q&A turns wait 720ms + re-check every 250ms
                         current_min_silence = 0.65 if is_first_turn else SMART_TURN_MIN_SILENCE
-                        if silence_elapsed >= current_min_silence and not smart_turn_checked and len(turn_audio_buffer) >= 4:
-                            smart_turn_checked = True
+                        if silence_elapsed >= current_min_silence and (now_check - last_st_check_time) >= 0.25 and len(turn_audio_buffer) >= 4:
+                            last_st_check_time = now_check
                             cat_audio = np.concatenate(turn_audio_buffer).astype(np.float32)
                             is_complete, prob, lat_ms = SMART_TURN_DETECTOR.predict(cat_audio)
                             if is_complete:
                                 is_speaking = False
                                 is_first_turn = False
                                 turn_audio_buffer.clear()
+                                last_st_check_time = 0.0
                                 print(f"\n⚡ [Smart Turn: Complete ({prob:.2f})] Finalizing in {silence_elapsed*1000:.0f}ms (inf: {lat_ms:.0f}ms)...", flush=True)
                                 STOP_PLAYBACK_EVENT.clear()
                                 await ws.send(json.dumps({"action": "finalize"}))
@@ -1789,11 +1796,12 @@ async def _mic_streaming_loop(ws, call_id: str):
                             else:
                                 print(f"\r⏳ [Smart Turn: Customer Paused ({prob:.2f})] Holding mic open...   ", end="", flush=True)
 
-                        # 2. Maximum pause window: If caller paused and stayed silent beyond grace period
+                        # Maximum pause window: If caller paused and stayed silent beyond patient grace period
                         if silence_elapsed > SMART_TURN_MAX_SILENCE and len(turn_audio_buffer) >= 4:
                             is_speaking = False
                             is_first_turn = False
                             turn_audio_buffer.clear()
+                            last_st_check_time = 0.0
                             print(f"\n⚡ [Smart Turn: Max Pause ({silence_elapsed:.2f}s)] Processing turn with AI...", flush=True)
                             STOP_PLAYBACK_EVENT.clear()
                             await ws.send(json.dumps({"action": "finalize"}))

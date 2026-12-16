@@ -1,6 +1,6 @@
 # 00 — Current Project Context & Live State
 
-> **Last Verified State:** December 16, 2026 (**Git Checkpoint: `v2.4-checkpoint`**)
+> **Last Verified State:** December 16, 2026 (`v2.5` clientreview fixes built locally; baseline `v2.4-checkpoint` preserved on Git)
 > **Primary Workspace Path:** `E:\laragon\www\python_app (1)` *(Windows directory junction `C:\laragon\www\python_app (1)` ↔ `E:\laragon\www\python_app (1)` active)*
 
 ---
@@ -8,7 +8,7 @@
 ## 1. Active Infrastructure & Coordinates
 
 ### Tier 2 — RunPod GPU Server
-- **SSH Target:** `ssh root@149.36.0.35 -p 33233 -i ~/.ssh/id_ed25519`
+- **SSH Target:** `ssh root@149.36.0.35 -p 33233 -i ~/.ssh/id_ed25519` *(Currently stopped per Dec 16 review notes; when restarted/replaced, upload updated `f5_server.py` & `call_instance_server.py` to `/workspace/` and start services)*
 - **GPU:** NVIDIA GeForce RTX 4090 (23,028 MiB VRAM; ~18,648 MiB used with ~4.38 GB headroom)
 - **Persistent Storage:** `/workspace` network volume (models, scripts, logs, 63 interjection `.wav` clips)
 - **Fast Local Cache:** `/opt/hf_cache` NVMe cache for F5-TTS + Vocos (`HF_HUB_OFFLINE=1` to avoid network FUSE lock stalls)
@@ -16,8 +16,8 @@
 | Port | Service | Script / Binary | Key Runtime Settings |
 | :--- | :--- | :--- | :--- |
 | **8000** | **vLLM LLM Engine** | `/workspace/venv_llm/bin/python3 -m vllm.entrypoints.openai.api_server` | Model `/workspace/models/Qwen2.5-14B-Instruct-AWQ`, served as `qwen-llm`, `--gpu-memory-utilization 0.66`, `--max-model-len 8192`, `--enable-prefix-caching`, `--compilation-config '{"cudagraph_capture_sizes":[1,2,4,8]}'` (`~73–84+ tok/s`) |
-| **8004** | **F5-TTS Voice Cloner** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py` | Offline `/opt/hf_cache`, smart pace (`<=0.56` on `>=2` commas, `<=0.62` `<55` chars, `0.70` default), `90ms` ending tail, `22ms` raised-cosine fade-out |
-| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (CUDA FP16 + VAD), `63` emotional interjections in RAM, `0ms` pre-LLM reaction dispatcher, `asyncio.Semaphore(1)` on F5-TTS, `"zero down payment"`, `"Toronto, Ontario"` postal TTS (`M four W, one G nine`), full `[` hold & `\[[^\]]*\]` strip guard |
+| **8004** | **F5-TTS Voice Cloner** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py` | Offline `/opt/hf_cache`, calm base pace `0.63` (`<=0.55` on `>=2` commas, `<=0.58` `<55` chars), `90ms` ending tail, `22ms` raised-cosine fade-out |
+| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (CUDA FP16 + VAD), `63` emotional interjections in RAM, `0ms` pre-LLM reaction dispatcher, `asyncio.Semaphore(1)` on F5-TTS (`speed=0.63`), patient Q&A rules, `"zero down payment"`, `"Toronto, Ontario"` postal TTS (`M four W, one G nine`), full `[` hold & `\[[^\]]*\]` strip guard |
 
 > **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`209.170.80.132:21513`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Note that `/opt/hf_cache` lives in container storage (unlike `/workspace`), so if a brand-new container restarts on the `/workspace` volume, check whether `/opt/hf_cache/hub` exists or re-populate it from `/workspace/models/huggingface_cache`.
 
@@ -30,9 +30,10 @@
   - **Telus & Koodo:** `720493` (Sarah), `842917` (Hina), `614207` (Warm Closer)
 
 ### Tier 3 — Windows Client & Latest Build
-- **Latest Release:** `python_app/dist/SarahAgent_v2.4.zip` (`170.7 MB`, built Dec 15, 2026)
+- **Latest Release:** `python_app/dist/SarahAgent_v2.5.zip` (`170.7 MB`, built Dec 16, 2026)
 - **Executable:** `python_app/dist/SarahAgent/SarahAgent.exe` (`42.44 MB`)
 - **Pre-Configured for Client PCs:** [config.json](file:///E:/laragon/www/python_app%20(1)/python_app/config.json) (`149.36.0.35:33233`, `Bot #720491`) + `DELL` SSH key [id_ed25519](file:///E:/laragon/www/python_app%20(1)/python_app/id_ed25519) (`F576CB3C...`). Notice `id_ed25519` and `.env` are excluded from Git via `.gitignore`.
+  *(If you boot a new RunPod pod with a new IP/port, only update `ssh_host`/`ssh_port` in `config.json` beside `SarahAgent.exe`.)*
 
 ---
 
@@ -76,16 +77,13 @@ These minor items were observed in our last QA pass and are good candidates if f
 - Cooperative/interested customers flow cleanly through brand/color choice → senior specialist `[TRANSFER]` (`52/53` automated QA checks + `10/10` deep call stress test).
 - `63` emotional interjections, F5-TTS GPU semaphore stabilization, Rogers Toronto Ontario postal pronunciation (`M four W, one G nine`), and VICIdial auto-transfer/dispo bridge.
 
-### Verified Gaps & Next Action Queue (From `clientreview/` Live Call Testing)
-1. **Premature Cut-Off / Half-Heard Questions (`local_agent.py` lines `371–377`, `1773–1800`):**
-   - `SmartTurnDetector(threshold=0.40)` + `SMART_TURN_MIN_SILENCE = 0.45s` + `SMART_TURN_MAX_SILENCE = 1.20s` cuts callers off during natural mid-question pauses, firing `0ms` pre-LLM reactions and replies on half a question.
-   - **Planned Fix:** Increase Smart Turn `threshold` (`~0.68`), `MIN_SILENCE` (`0.75s`), `MAX_SILENCE` (`1.80s`), re-evaluate continuously every `200ms`, and allow fast turn yielding/stitching if the caller keeps speaking.
-2. **First `0.70s` Barge-In Lockout (`local_agent.py` lines `1687–1688`):**
-   - After premature trigger, `bot_speaking_duration > 0.70` + `4` frames prevents Sarah from stopping immediately when the caller continues talking.
-   - **Planned Fix:** Tighten Turn 2+ barge-in lockout down to `~0.25s`.
-3. **Rushed Explanations & Zero Inter-Sentence Gaps (`f5_server.py` line `41`, `local_agent.py` lines `1072–1347`):**
-   - Base `speed=0.70` with `90ms` trim and `0ms` queue gap causes rapid-fire answers and rushes straight into funnel prompts (`"Which color do you like?"`) without human breathing room.
-   - **Planned Fix:** Lower default `speed` (`~0.63`) and insert `~180–220ms` silent gaps between `.` / `?` sentence chunks.
-4. **Mid-Q&A Funnel Pushing (`call_instance_server.py`):**
-   - When skeptical callers ask 3–4 cross-questions in sequence, Sarah must answer patiently and pause (`"Does that make sense?"`) before pushing device/color selection.
-5. **Missing Q&As:** `clientreview/` tester notes mention 2–3 newly typed questions pending addition to Laravel & `call_instance_server.py`.
+### Implemented in `v2.5` (Pending Live Pod Verification) vs Remaining Items
+1. **Implemented (`local_agent.py`):**
+   - `SmartTurnDetector(threshold=0.65)`, `SMART_TURN_MIN_SILENCE = 0.72s`, `SMART_TURN_MAX_SILENCE = 1.85s`, continuous `0.25s` re-check.
+   - Faster Turn 2+ barge-in yield (`0.25s` + `3` frames `~190ms`) instead of `0.70s` lockout.
+   - Cleaned client `is_speaker_echo()` so questions mentioning `$50 a month`, `Apple or Samsung`, or `calling from Rogers` are never dropped.
+   - Added natural silent breathing gaps (`140ms` after interjection, `210ms` between sentence chunks).
+2. **Implemented (`f5_server.py` & `call_instance_server.py` — upload to pod on next boot):**
+   - Calm F5-TTS base speed `0.63` (`<=0.55` on comma lists, `<=0.58` short phrases).
+   - Patient Q&A prompt rules (answer multi-question callers calmly first with `"Does that make sense?"` before pushing brand/color selection).
+3. **Still Pending User Input:** 2–3 new questions mentioned in `8.44.51 PM (1).ogg` (ready to add once typed/sent).

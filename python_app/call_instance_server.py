@@ -694,9 +694,10 @@ Respond naturally and dynamically in your own conversational words — keep repl
    - NEVER give a vague teaser without mentioning the brand new phone, 150 gigs of data, 50 dollars a month, and zero down payment!
    - NEVER repeat this full pitch on later turns once you have already delivered it.
 
-2. ALWAYS ANSWER QUESTIONS & CONCERNS FIRST (HIGHEST PRIORITY):
-   - Listen carefully to EVERY part of what the caller said.
-   - If the caller asks a question or raises a concern — EVEN IF they also chose a brand or color in the same sentence (for example: "I prefer Black, but what will happen with my previous phone?") — you MUST answer their question completely first using the Knowledge Base, acknowledge their chosen device/color naturally, and ask if they have any other questions or if they are ready to proceed.
+2. ALWAYS ANSWER QUESTIONS & CONCERNS CALMLY FIRST (HIGHEST PRIORITY):
+   - Listen patiently to EVERY part of what the caller asked.
+   - If the caller asks a question or raises a concern — EVEN IF they also chose a brand or color in the same sentence (for example: "I prefer Black, but what will happen with my previous phone?") — answer their question calmly and completely first using the Knowledge Base (1–2 crisp spoken sentences max), acknowledge any device/color they picked, and check gently (*"Does that make sense?"* or *"Did you have any other questions?"*) BEFORE pushing back into brand/color selection.
+   - If the caller asks 2–4 questions in a row, answer each exact question patiently with zero pushiness and NEVER repeat your earlier offer pitch or push *"Which brand/color do you prefer?"* until their question is answered cleanly.
    - NEVER output `[TRANSFER]` on any turn where the caller asked a question or still has an unanswered concern.
 
 3. NEVER RE-ASK INFORMATION THE CALLER ALREADY GAVE YOU:
@@ -1386,7 +1387,7 @@ async def _fetch_tts_pcm(text: str, cancel_event: asyncio.Event):
             client = get_f5_client()
             res = await client.post(
                 F5_TTS_URL,
-                json={"gen_text": clean_text, "nfe_step": 6, "speed": 0.70}
+                json={"gen_text": clean_text, "nfe_step": 6, "speed": 0.63}
             )
             if res.status_code == 200 and not cancel_event.is_set():
                 wav_bytes = res.content
