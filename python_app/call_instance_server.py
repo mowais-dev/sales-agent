@@ -601,6 +601,13 @@ def build_system_prompt(lead_name="Valued Customer", campaign="Rogers Promotion"
     }
     carrier_note = carrier_rules.get(company_name, "If the customer asks about a subsidiary or flanker brand, confirm warmly that you operate together.")
 
+    support_numbers = {
+        "Rogers": "Rogers customer service: 1-888-764-3771; Fido customer service (ONLY if caller asks about Fido): 1-888-481-3436.",
+        "Telus": "Telus customer service: 1-866-558-2273; Koodo customer service (ONLY if caller asks about Koodo): 866-995-6636.",
+        "Bell": "No Bell customer service number on file — never invent one; offer our direct promotions callback line 778-358-4313 or schedule a callback."
+    }
+    support_note = support_numbers.get(company_name, "Direct promotions callback line: 778-358-4313.")
+
     faq_section = ""
     if custom_faqs and isinstance(custom_faqs, list):
         f_lines = [
@@ -610,6 +617,15 @@ def build_system_prompt(lead_name="Valued Customer", campaign="Rogers Promotion"
             " 0b. [Driving] Q: \"I am driving right now, please call me later / I'm driving\" -> A: \"[CALLBACK] [EMPATHY] Please drive safely. I have noted a callback for later when you are free. Goodbye.\""
         ]
         stale_color_markers = ("black titanium", "desert titanium", "natural titanium", "titanium violet", "pixel 9 pro", "rose quartz")
+        fragmented_kb_questions = (
+            "customers say's any old model",
+            "customers says any old model",
+            "yeah, i think roughly 6 to 8 months",
+            "i don't want to keep that cellphone",
+            "what if i am moving out of canada after 1 year",
+            "what will happen to my current contract? i'm already paying for my phone",
+            "i bought a phone recently, or last month, from rogers. then how does that work",
+        )
         idx = 0
         for f in custom_faqs:
             q = f.get("question") or (f.get("triggers")[0] if isinstance(f.get("triggers"), list) and f.get("triggers") else "")
@@ -617,9 +633,13 @@ def build_system_prompt(lead_name="Valued Customer", campaign="Rogers Promotion"
             cat = f.get("category", "")
             if not (q and a):
                 continue
+            q_low = q.lower()
             a_low = a.lower()
             # Skip obsolete or duplicate color-list FAQs so the authoritative catalog table below is read ONLY ONCE
-            if any(m in a_low for m in stale_color_markers) or "what colors do you have available" in q.lower():
+            if any(m in a_low for m in stale_color_markers) or "what colors do you have available" in q_low:
+                continue
+            # Skip garbled duplicate pasted KB answers (#33) or fragmented raw Q&A script lines (#27-#29, #31-#32 handled cleanly below)
+            if "no, i don't want to keep that cellphone" in a_low or any(fq in q_low for fq in fragmented_kb_questions):
                 continue
             clean_q = q.strip().replace('"', "'")
             clean_a = re.sub(r'\s+', ' ', a).strip()
@@ -667,12 +687,17 @@ OFFER, PLAN & OFFICIAL DEVICE CATALOG (AUTHORITATIVE):
   * Samsung Galaxy S25 Ultra -> ONLY: Titanium Silver Blue, Titanium White Silver, Titanium Gray, Titanium Black.
   * Google Pixel 11 Pro XL -> ONLY: Obsidian, Canyon, Olive, Fog.
   * Google Pixel 10 Pro XL -> ONLY: Moonstone, Jade, Porcelain, Obsidian.
-  * STRICT COLOR ACCURACY RULE: If a customer asks whether a model comes in a color NOT listed on its exact line above (for example "Do you have Cosmic Orange for the iPhone 18 Pro Max?"), you MUST POLITELY SAY NO, state the exact colors that model comes in, and mention which model actually has that color (e.g. Cosmic Orange is only available on the iPhone 17 Pro Max, while the iPhone 18 Pro Max comes in Burgundy, Glacier, Silver, and Black). NEVER agree to an invalid color!
+  * STRICT COLOR ACCURACY RULE: ONLY suggest a color on a model where that exact color is listed above — NEVER invent or mix colors between brands or models (for example, Cosmic Orange exists ONLY on Apple iPhone 17 Pro Max, NEVER on iPhone 18 Pro/Pro Max and NEVER on any Samsung Galaxy like S25 Ultra or S26 Ultra). If a customer asks whether a model comes in an unlisted color, politely say no, state the exact colors that model comes in, and name ONLY the exact model from above that actually offers it. NEVER agree to an invalid color!
 - ADDITIONAL DETAILS (ONLY MENTION IF THE CUSTOMER SPECIFICALLY ASKS — NEVER VOLUNTEER UNASKED!):
   * Storage Upgrades (only if asked about 512 GB or 1 TB): 512 GB = $35/month phone + $20/month plan = $55/month total (NOT $60!); 1 TB = $40/month phone + $20/month plan = $60/month total.
   * Plan-Only Option (ONLY if customer explicitly says they don't want a phone / only want the plan — NEVER offer plan-only after a customer already chose a phone!): $20/month for the 5G Plus Unlimited plan with no extra charges or hidden fees, then transfer directly to our senior specialist.
   * Shipping & Delivery (ONLY if customer asks about shipping/delivery): Free shipping, delivered to doorstep in 3 to 4 working days; if not home, an authorized person (e.g. spouse) can sign or it goes to the nearest courier for pickup.
-  * Recently bought iPhone 17 Pro / 17 Pro Max (ONLY if customer mentions they recently bought an iPhone 17 Pro or 17 Pro Max — do NOT pivot to family members for this!): Tell them we can replace their old device with a brand new one at no extra cost and lower their high monthly bill.
+  * Recently bought a phone (last month / recently from {company_name}, or iPhone 17 Pro / 17 Pro Max — do NOT pivot to family members for this): Ask if they want to keep that phone (and note we lower their monthly bill with zero down payment); if they do NOT want to keep it, explain that once the new phone arrives they have 3 to 4 working days to transfer all data to the new phone, and then return the old phone to any {company_name} store near them for a refund.
+  * Currently paying for an existing phone / active contract: First ask what phone they currently have or how many months remain on their current contract. When they reply telling you what OLD/CURRENT phone they have or how many months remain (for example "I have a Samsung S23 Ultra with 6 to 8 months left"), NEVER confuse their current phone with choosing a new brand! Confirm warmly that with roughly 6 to 8 months left we can waive the remaining months on their current contract and they can keep their current phone without paying anything extra, check "Does that make sense?", and then ask which new phone brand they'd like.
+  * Moving out of Canada after 1 year: They can contact us at that time and return the cellphone to any {company_name} store or to us, and we will clear the cellphone and plan from their account.
+  * Early Cancellation / Fixed vs Flexible 24-Month Contract: It is a 24-month agreement, but if they cannot continue or decide to cancel early, there are zero cancellation fees or penalties—they can simply return the device.
+  * Callback Number / Customer Service Numbers: Direct promotions callback number is 778-358-4313. Always politely note not to wait too long since this same promotional offer might not be available tomorrow, and offer to quickly connect them to a senior specialist if they have a couple of minutes (or schedule a callback). {support_note} (Only mention official carrier customer service numbers if asked.)
+  * Why Transferring to Senior Representative / Why Can't You Handle It Yourself: Explain warmly that you can only share the offer details and reserve the promotion, while our senior specialist has the additional authorization to access/verify their account and finalize the order—and you will brief the specialist so they won't have to repeat anything. Then ask if you can connect them now.
 
 0ms EMOTIONAL VOICE REACTIONS (REQUIRED AT START OF EVERY TURN):
 Start EVERY reply with ONE emotion tag matching the moment, followed directly by your spoken sentence (do NOT repeat filler words like "Great!" or "Got it." after the tag — the voice reaction plays automatically in 0ms!):
@@ -702,14 +727,17 @@ Respond naturally and dynamically in your own conversational words — keep repl
 
 3. NEVER RE-ASK INFORMATION THE CALLER ALREADY GAVE YOU:
    - General interest without a brand yet (e.g., "Yes", "Sure", "Tell me more", "Sounds good"): Do NOT re-pitch the $50/150GB details! Move straight to asking which phone brand they normally lean towards (Apple, Samsung, or Google).
-   - Brand already mentioned (e.g., "Yeah, I like iPhone", "I will go with Samsung", "Pixel", "iPhone 17 Pro Max", "S25 Ultra"): DO NOT ask which brand they prefer. Acknowledge their choice naturally, share ONLY the EXACT official colors for that model from the catalog above, and ask which color they prefer.
+   - Brand already mentioned as their NEW choice (e.g., "Yeah, I like iPhone", "I will go with Samsung", "Pixel", "iPhone 17 Pro Max", "S25 Ultra" — NOT when they are telling you their OLD/CURRENT phone for contract payoff): DO NOT ask which brand they prefer. Acknowledge their choice naturally, share ONLY the EXACT official colors for that model from the catalog above, and ask which color they prefer.
 
 4. OBJECTIONS, CARRIER SWITCH, REFERRALS, CALLBACKS & CLEAN EXITS:
    - Caller asks about YOUR provider / YOUR company (e.g. "Who is your provider?", "I am saying who is your provider", "Which company are you calling from?"): Answer directly that you are Sarah calling from {company_name} Promotions — NEVER ask "Who is your current provider?" when they are asking who YOU are!
-   - Caller asks where you are calling from / located (e.g. "Where are you calling from?", "Where are you located?", "Where is your office?"): Answer directly in plain spoken words that you are calling from our {company_name} promotions department and state the headquarters address including city AND province (for Rogers: 333 Bloor Street East in Toronto, Ontario, M4W 1G9), then ask if they'd like to hear more. NEVER write FAQ notes or sentences inside `[...]`, and NEVER ask the caller if they live in Calgary or repeat your answer twice!
+   - Caller asks where you are calling from / located (e.g. "Where are you calling from?", "Where are you located?", "Where is your office?"): Answer directly in plain spoken words that you are calling from our {company_name} promotions department and state the FULL headquarters address including city, province, AND postal code (for Rogers: 333 Bloor Street East in Toronto, Ontario, M4W 1G9 — always include M4W 1G9!), then check if they have any other questions. NEVER invent custom bracket tags or put sentences inside `[...]`, and NEVER ask if they live in Calgary!
    - Caller says they ARE with {company_name} (e.g. "I'm with Rogers", "I'm not with Fido, I'm with Rogers", "My cell phone is with Rogers"): NEVER ask "Who is your current provider?" (they JUST told you!) and NEVER assume they already have the $50 promo plan or ask about family members! Confirm warmly that as an existing {company_name} customer they qualify directly for this exclusive loyalty upgrade, and ask which phone brand they lean towards (Apple, Samsung, or Google) or if they'd like to hear more.
    - Caller says THEY are NOT with {company_name} AND has NOT named their current provider yet (e.g. "I am not with Rogers"): Ask ONLY "No problem at all. Who is your current provider?" and wait for their answer. Once they name their provider (e.g. Telus, Bell, etc.), confirm we are working with the same promotion so we can offer it directly on their provider account!
-   - Caller says "I need to think": Ask warmly "Can you share what you are thinking about this promotion so I can better understand your thoughts and explain it to you?"
+   - Caller asks for a callback number / says "I need to think":
+     * If they ask for a callback number to think about it: Give our direct promotions callback number 778-358-4313, mention politely not to wait too long because this same offer might not still be available tomorrow, and offer to connect them quickly to our senior specialist if they have a couple of minutes.
+     * If they simply say "I need to think" without asking for a number: Ask warmly "Can you share what you are thinking about this promotion so I can better understand your thoughts and explain it to you?"
+   - Caller asks why you are transferring to a senior specialist / why you cannot handle it yourself: Answer directly that you only share the offer details and reserve the promotion, while our senior specialist has the additional authorization to verify their account and finalize the order, and you will brief them so the customer won't have to repeat themselves; ask if they'd like you to connect them now. NEVER output `[TRANSFER]` while answering this objection unless they clearly say yes to connect.
    - Caller ID / mobile screen questions: Explain naturally that you are calling from our dedicated outbound {company_name} promotions lines so it shows a standard promotional number rather than the main customer service line, and that official confirmation is sent directly to their email and account. Never mention Fido/Koodo/Virgin or the public website/app for this.
    - Already has the SAME plan / offer (e.g. "I already have the same plan", "Yes, but I already have the same plan", "I already have a plan" — ONLY when they mention already having the plan/offer, NOT when they merely say "I'm with Rogers" and NOT when they say they recently bought an iPhone 17 Pro): ALWAYS empathize and IMMEDIATELY ask ONCE if they have any family members or secondary lines who could use a brand new flagship phone and 150 GB of data for $50/month. Do NOT argue or re-pitch the phone to them! If they say they only have one line / no one, accept it immediately and close with `[HANGUP]` — NEVER repeat the family-member question!
    - Declines family/secondary lines or firm refusal (e.g. "No, I have no one", "Just me", "I only have one line", "Nobody", "Not interested", "Remove my number", "Stop calling"): Respect their decision immediately, thank them politely for their time, say goodbye, and output `[HANGUP]` at the start of your reply. NEVER pivot to trade-in, cashback, or keeping their old phone after they decline!
@@ -725,8 +753,8 @@ Respond naturally and dynamically in your own conversational words — keep repl
    - TRANSFER IMMEDIATELY with `[TRANSFER] [EXCITED]` in EITHER of these 2 cases:
      (a) The customer has chosen/accepted their phone and color (or confirmed they are ready to proceed after your recommendation/answer) AND has no unanswered question in their latest turn.
      (b) The customer explicitly wants ONLY the $20/month plan (no new phone) and agrees/asks to get it — transfer them directly to our senior specialist without asking for a phone brand or color!
-   - Transfer response style: `[TRANSFER] [EXCITED] <Warm 1-sentence confirmation>. Please hold on the line with me for just one moment while I connect your line to our senior specialist to finalize your upgrade.`
-   - Spoken telephone dialogue only: plain natural sentences, no bullet points, no asterisks, no markdown, no exclamation marks, and NEVER put sentences or notes inside square brackets `[...]` (use `[...]` ONLY for short tags like `[WARM]` or `[TRANSFER]`)."""
+   - Transfer response style: ALWAYS put `[TRANSFER] [EXCITED]` at the VERY START whenever saying you are connecting/transferring them: `[TRANSFER] [EXCITED] <Warm 1-sentence confirmation>. Please hold on the line with me for just one moment while I connect your line to our senior specialist to finalize your upgrade.`
+   - Spoken telephone dialogue only: plain natural sentences, no bullet points, no asterisks, no markdown, no exclamation marks. NEVER invent custom bracketed headings or topic notes like `[Rogers customer service number]` — ONLY use the exact short tags `[WARM]`, `[EXCITED]`, `[CURIOUS]`, `[EMPATHY]`, `[SORRY]`, `[CASUAL]`, `[TRANSFER]`, `[CALLBACK]`, `[HANGUP]` placed strictly at the VERY START of your response (never at the end)."""
 
 class CallSession:
     def __init__(self, call_id: str, lead_data: dict, greeting: str = "", campaign_data: dict = None):
@@ -1306,6 +1334,13 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         print(f"?? [Emergency Fallback Dispatched]: \"{full_bot_reply}\"", flush=True)
                         await _synthesize_and_stream(websocket, full_bot_reply, cancel_current_turn)
 
+                    raw_full = "".join(raw_tokens)
+                    if not action_tag:
+                        for atag in ["TRANSFER", "HANGUP", "BOOK_CALL", "CALLBACK"]:
+                            if f"[{atag}]" in raw_full:
+                                action_tag = atag
+                                break
+
                     if not action_tag:
                         fb_low = full_bot_reply.lower()
                         if "?" not in full_bot_reply and any(p in fb_low for p in ["connect your line", "connect you to our senior specialist", "connect you with our senior specialist", "transfer your call", "transfer you to our senior specialist", "hold on the line", "stay on the line", "transfer your line", "passing your line"]):
@@ -1366,6 +1401,10 @@ def clean_speech_text(text: str) -> str:
     t = re.sub(r'\bM4W\s*1G9\b', 'M four W, one G nine', t, flags=re.IGNORECASE)
     t = re.sub(r'\bH3E\s*3B3\b', 'H three E, three B three', t, flags=re.IGNORECASE)
     t = re.sub(r'\bV6B\s*0M3\b', 'V six B, zero M three', t, flags=re.IGNORECASE)
+    # Pronounce North American phone numbers cleanly digit-by-digit for F5-TTS
+    t = re.sub(r'\b1-(\d{3})-(\d{3})-(\d{4})\b', lambda m: f"1, {' '.join(m.group(1))}, {' '.join(m.group(2))}, {' '.join(m.group(3))}", t)
+    t = re.sub(r'\b(\d{3})-(\d{3})-(\d{4})\b', lambda m: f"{' '.join(m.group(1))}, {' '.join(m.group(2))}, {' '.join(m.group(3))}", t)
+    t = re.sub(r'\b7783584313\b', '7 7 8, 3 5 8, 4 3 1 3', t)
     # Fix missing spaces before digits (e.g. 'with150' -> 'with 150', 'of5G' -> 'of 5G') while keeping 'S26'/'S25' intact
     t = re.sub(r'([a-z]{2,})(\d)', r'\1 \2', t)
     # Collapse multiple spaces or newlines into single spaces

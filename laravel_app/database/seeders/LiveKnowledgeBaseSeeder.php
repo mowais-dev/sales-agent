@@ -9,6 +9,14 @@ class LiveKnowledgeBaseSeeder extends Seeder
 {
     public function run(): void
     {
+        // Remove stale duplicate/fragmented rows from earlier manual uploads
+        KnowledgeBase::whereIn('question', [
+            'Customers Say\'s Any Old Model',
+            'Yeah, I think roughly 6 to 8 months.',
+            'I don\'t want to keep that cellphone.',
+            'What if I am moving out of Canada after 1 year?',
+        ])->delete();
+
         $items = [
             [
                 'question' => 'Why its Sounds good to be true?',
@@ -208,6 +216,42 @@ No pressure at all! I genuinely value your time and satisfaction, and I would be
                 'answer'   => 'Great question! We have a variety of the latest smartphones available through TELUS, including Apple iPhones, Samsung Galaxy devices, and Google Pixel phones. We also have promotional offers on selected models, depending on availability and eligibility.
 
 May I ask, are you more interested in an iPhone or an Android device? I\'d be happy to help you find the best option with a great promotional offer!',
+                'category' => 'General',
+                'added_by' => 'Team Member',
+            ],
+            [
+                'question' => 'What will happen to my current contract? I\'m already paying for my phone.',
+                'answer'   => 'First ask how many months remain on the current contract. If eligible, such as roughly 6 to 8 months remaining, we can waive the remaining months on the current contract and the customer can keep their current phone without paying anything extra.',
+                'category' => 'General',
+                'added_by' => 'Team Member',
+            ],
+            [
+                'question' => 'What if I move out of Canada after 1 year?',
+                'answer'   => 'At that time you can contact us and return the cellphone to any carrier store or to us, and we will clear the cellphone and plan from your account.',
+                'category' => 'General',
+                'added_by' => 'Team Member',
+            ],
+            [
+                'question' => 'I bought a phone recently, or last month. How does that work?',
+                'answer'   => 'Ask whether the customer wants to keep that cellphone. If they do not want to keep it, once the new phone arrives they have 3 to 4 working days to transfer all data to the new one, and then return the old cellphone to a nearby carrier store for a refund.',
+                'category' => 'General',
+                'added_by' => 'Team Member',
+            ],
+            [
+                'question' => 'What happens to my plan if I can\'t continue for the next 24 months or decide to cancel early?',
+                'answer'   => 'It is a 24-month agreement, but there is no cancellation fee or penalty if you decide to cancel early—you can simply return the device with zero cancellation charges.',
+                'category' => 'General',
+                'added_by' => 'Team Member',
+            ],
+            [
+                'question' => 'Could you please provide me with your callback number? I want some time to think before making a decision.',
+                'answer'   => 'You can reach us back at 778-358-4313, though please do not wait too long since this same promotional offer may not still be available tomorrow. If you have a couple of minutes, I can quickly connect you with our senior representative to lock it in.',
+                'category' => 'General',
+                'added_by' => 'Team Member',
+            ],
+            [
+                'question' => 'May I ask why you\'re transferring this call to your senior representative? Can\'t you handle this yourself?',
+                'answer'   => 'I can only share the offer details and reserve the promotion, while my senior representative has additional authorization to assist with your account and finalize your order. I will brief them so you will not have to repeat yourself.',
                 'category' => 'General',
                 'added_by' => 'Team Member',
             ],

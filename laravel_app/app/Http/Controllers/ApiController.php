@@ -69,6 +69,11 @@ class ApiController extends Controller
         }, $scriptFaqs);
 
         foreach (KnowledgeBase::all() as $kb) {
+            $rawAns = $kb->answer ?? '';
+            // Skip garbled copy-paste duplicate rows containing multiple caller/agent turns in one answer
+            if (str_contains($rawAns, "No, I don't want to keep that cellphone") || str_contains(strtolower($kb->question), 'what if i am moving out of canada')) {
+                continue;
+            }
             $qNorm = preg_replace('/[^a-z0-9]/', '', strtolower($kb->question));
             $isDup = false;
             foreach ($existingNorm as $ex) {
@@ -81,9 +86,10 @@ class ApiController extends Controller
                 continue;
             }
 
-            $rawAns = $kb->answer;
             if (str_contains(strtolower($kb->question), 'where are you located')) {
                 $cleanAns = "We are located at {$hqAddress}. But for this promotion, I am calling you directly from our promotions department.";
+            } elseif (str_contains(strtolower($rawAns), 'rogers') && str_contains(strtolower($rawAns), 'telus')) {
+                $cleanAns = str_replace(['{company_name}', '{bot_name}'], [$company, $bot->name], $rawAns);
             } else {
                 $cleanAns = preg_replace('/telus\s+and\s+koodo/i', $partnerName, $rawAns);
                 $cleanAns = preg_replace('/telus/i', $company, $cleanAns);

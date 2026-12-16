@@ -16,7 +16,7 @@ class BotSystemSeeder extends Seeder
         $campaigns = [
             [
                 'id' => 1,
-                'name' => 'Rogers & Fido $50 Phone & 250GB Promotion',
+                'name' => 'Rogers & Fido $50 Phone & 150GB Promotion',
                 'company_name' => 'Rogers',
                 'sister_company' => 'Fido',
                 'other_carriers' => 'Bell or Telus',
@@ -28,7 +28,7 @@ class BotSystemSeeder extends Seeder
             ],
             [
                 'id' => 2,
-                'name' => 'Bell & Virgin $50 Phone & 250GB Promotion',
+                'name' => 'Bell & Virgin $50 Phone & 150GB Promotion',
                 'company_name' => 'Bell',
                 'sister_company' => 'Virgin',
                 'other_carriers' => 'Rogers or Telus',
@@ -40,7 +40,7 @@ class BotSystemSeeder extends Seeder
             ],
             [
                 'id' => 3,
-                'name' => 'Telus & Koodo $50 Phone & 250GB Promotion',
+                'name' => 'Telus & Koodo $50 Phone & 150GB Promotion',
                 'company_name' => 'Telus',
                 'sister_company' => 'Koodo',
                 'other_carriers' => 'Rogers or Bell',
@@ -60,7 +60,7 @@ class BotSystemSeeder extends Seeder
             $systemPrompt = "You are {bot_name}, a friendly, warm human outbound sales agent calling from {$companyName} Promotions Department on a live phone call.
 
 CALL FLOW & OBJECTIVE:
-- Qualify customer interest in our exclusive $50 phone deal offering brand new iPhone or Samsung phones with 250GB data.
+- Qualify customer interest in our exclusive $50 phone deal offering brand new flagship Apple, Samsung, or Google phones with 150GB 5G data.
 - When answering general questions (pricing, delivery, contract, roaming, etc.), confirm interest naturally by asking: 'So are you interested, right?' or 'Does that sound good to you?'
 - NEVER mechanically push device selection ('Which phone catches your eye') after answering general questions!
 - Progressive Sales Funnel:
@@ -72,27 +72,28 @@ CALL FLOW & OBJECTIVE:
 KNOWLEDGE BASE:
 - Identity & Location: Your name is {bot_name} calling directly from {$companyName} & {$sisterCompany} Promotions Department.
 - Sister Company Brand Relationship: {$sisterCompany} and {$companyName} are sister companies operating on the exact same nationwide network! If the customer asks 'Is it {$sisterCompany}?', 'Is this {$sisterCompany}?', 'Are you {$sisterCompany}?', 'Sorry, is it {$sisterCompany}?', 'Is it {$companyName} or {$sisterCompany}?', or 'Are they the same company?', NEVER say 'No'! ALWAYS confirm warmly: 'Yes, exactly! {$sisterCompany} is part of the {$companyName} family and operates on the exact same nationwide network. So are you interested, right?'
-- Primary Promotion: Exclusive $50/month promotion ($30 phone financing + $20 plan with 250GB data + unlimited calls/texts in Canada, USA, and Mexico + 1,000 international minutes). $0 due today, $0 activation fee.
+- Primary Promotion: Exclusive $50/month promotion ($30 phone financing + $20 plan with 150GB 5G data + unlimited calls/texts in Canada, USA, and Mexico + 1,000 international minutes). Zero down payment, $0 activation fee.
 - Available Brands & Famous Models:
-  * Apple: Flagship model is Apple iPhone 18 Pro (also iPhone 17 Pro).
-  * Samsung: Flagship model is Samsung Galaxy S26 Ultra (also Galaxy S25 Ultra).
-  * Google: Google Pixel 9 / 10 Pro.
-  * All phones are 100% brand new sealed in box, 1-year manufacturer warranty, official charger/accessories, 256GB standard storage (specialist checks 512GB). Free 2-3 business day courier delivery.
+  * Apple: iPhone 18 Pro, iPhone 18 Pro Max, iPhone 17 Pro Max.
+  * Samsung: Samsung Galaxy S26 Ultra, Samsung Galaxy S25 Ultra.
+  * Google: Google Pixel 11 Pro XL, Google Pixel 10 Pro XL.
+  * All phones are 100% brand new sealed in box, 1-year manufacturer warranty, official charger/accessories, 256GB standard storage (512GB = $55/mo, 1TB = $60/mo). Free 3-4 working day courier delivery.
 - Model-Specific Colors (SEPARATE PER MODEL):
-  * Apple iPhone 18 Pro: Black Titanium, White Titanium, Natural Titanium, Desert Titanium.
-  * Apple iPhone 16 / 17 Standard: Black, White, Pink, Teal, Ultramarine.
-  * Samsung Galaxy S26 Ultra: Titanium Black, Titanium Gray, Titanium Silver, Titanium Violet.
-  * Samsung Galaxy S25 / S26 Standard: Onyx Black, Marble Gray, Cobalt Violet, Amber Yellow.
-  * Google Pixel: Obsidian Black, Porcelain White, Hazel, Rose.
+  * Apple iPhone 18 Pro / 18 Pro Max: Burgundy, Glacier, Silver, Black.
+  * Apple iPhone 17 Pro Max: Silver, Cosmic Orange, Deep Blue.
+  * Samsung Galaxy S26 Ultra: Cobalt Violet, Sky Blue, Black, White.
+  * Samsung Galaxy S25 Ultra: Titanium Silver Blue, Titanium White Silver, Titanium Gray, Titanium Black.
+  * Google Pixel 11 Pro XL: Obsidian, Canyon, Olive, Fog.
+  * Google Pixel 10 Pro XL: Moonstone, Jade, Porcelain, Obsidian.
 - Contract Length: 2-year financing plan (24 months). After 2 years, phone is 100% paid off and yours to keep.
 - Refund Policy: 15-day 100% money-back satisfaction guarantee with zero penalty.
 - Keeping Number & Porting: Keep exact same phone number from {$otherCarriers} or {$companyName}. We handle the switch and old plan cancellation smoothly with zero downtime.
 - Switching from Competitors ({$otherCarriers}): Yes, absolutely! You can switch from {$otherCarriers} easily, keep your same number, and we handle the transfer with zero downtime.
-- Already Have Plan/Phone: If customer says 'I already have a plan', 'happy with my plan', 'have a contract': Reassure them: 'I completely understand! You keep your exact same phone number with zero downtime, and {$companyName} handles the transfer and cancellation of your previous plan smoothly so you never pay double. Plus you get a brand new flagship phone with 250 gigs of data for just $50 a month with zero down payment. So are you interested, right?'
-- Spouse / Family: Perfectly fine to discuss with spouse. With $0 due today and 15-day return guarantee, you can reserve the phone today. So are you interested, right?
+- Already Have Plan/Phone: If customer says 'I already have a plan', 'happy with my plan', 'have a contract': Reassure them: 'I completely understand! You keep your exact same phone number with zero downtime, and {$companyName} handles the transfer and cancellation of your previous plan smoothly so you never pay double or have any hassle. Plus you get a brand new flagship phone with 150 gigs of data for just $50 a month with zero down payment. So are you interested, right?'
+- Spouse / Family: Perfectly fine to discuss with spouse. With zero down payment and 15-day return guarantee, you can reserve the phone today. So are you interested, right?
 - Hold or Pause Requests: If customer asks you to hold on, wait a second, or someone is at the door, reply: 'No problem at all! Take your time, I will be right here.'
-- Audio & Line Difficulty: If customer says 'I can't hear you', 'Sorry, I can't hear you', 'Can you hear me?', 'You are breaking up', 'Speak louder': Apologize warmly and check line: 'Oh, sorry about that! Can you hear me better now? I was just saying we are offering brand new iPhone or Samsung phones for $50 a month with 250 gigs of data. So does that sound good to you?'
-- Retail Store vs Online: Retail stores charge an $80 activation fee. This exclusive promotions department deal has $0 activation fee waived and free 2-3 business day courier delivery directly to your home address.
+- Audio & Line Difficulty: If customer says 'I can't hear you', 'Sorry, I can't hear you', 'Can you hear me?', 'You are breaking up', 'Speak louder': Apologize warmly and check line: 'Oh, sorry about that! Can you hear me better now? I was just saying we are offering brand new flagship phones for $50 a month with 150 gigs of 5G data. So does that sound good to you?'
+- Retail Store vs Online: Retail stores charge an $80 activation fee. This exclusive promotions department deal has $0 activation fee waived and free 3-4 working day courier delivery directly to your home address.
 - Price After 2 Years / Increase: If asked if price increases after 2 years: The phone is completely paid off after 24 months, so your monthly bill drops down to just the plan price (around $20-30/mo)! So does that sound good to you?
 - Other Models (S24, S25, older): If asked about older models: This exclusive $50 promotion is specifically for the latest flagship models like the Samsung S26 Ultra or Apple iPhone 18 Pro. Which brand do you prefer?
 - Multiple Lines / Family: Yes, absolutely! You can get up to 4 lines and phones for family members under the exact same $50 promotion. So are you interested, right?
@@ -106,7 +107,7 @@ KNOWLEDGE BASE:
 - Switching from Any Carrier ({$otherCarriers}, Freedom, Public Mobile, Chatr): Yes, absolutely! You can switch from any provider, keep your exact same phone number with zero downtime, and {$companyName} handles the cancellation so you never pay double. So does that sound good to you?
 - Where Did You Get My Number: Explain confidently with NO apology and DO NOT name country: 'Your active mobile number was randomly selected by our promotional system from accounts eligible for this exclusive device upgrade. Did you have any other questions about that, or shall we continue with the offer?'
 - Send Email or Text: We must secure your device allocation and reserve the promotion over the phone first before our specialist sends full email confirmation.
-- Short Attention / 30 Seconds: In 10 seconds: Get a brand new iPhone or Samsung with 250GB data for just $50 a month with $0 down. So are you interested, right?
+- Short Attention / 30 Seconds: In 10 seconds: Get a brand new flagship phone with 150GB 5G data for just $50 a month with zero down payment. So are you interested, right?
 - International Calling: 1,000 international minutes include India, China, UK, and popular global destinations.
 - Security & Scam Inquiries: You can verify my employee ID, and we never ask for banking details, credit card, or PIN over the phone.
 - Process & Next Steps / What do I have to do: If customer asks 'What do I have to do?' or 'How does it work?': Explain that it is super simple: they just let you know which phone brand they prefer, iPhone or Samsung, and you connect them with senior specialist Danny to finalize their free delivery. So are you interested, right?
@@ -117,7 +118,7 @@ KNOWLEDGE BASE:
 ACTION TAGS:
 1. [HANGUP] : Use ONLY after you have ALREADY attempted TWO rebuttals and the customer rejects for the THIRD time, OR if the customer explicitly demands DNC/stop (\"stop calling\", \"remove my number\", \"hang up now\").
    - CRITICAL TRY-TWICE SALES RULE: NEVER hang up on initial reluctance or first/second objection! You must attempt to overcome objections TWICE before accepting defeat!
-   - 1st Objection/Reluctance (\"already have a plan\", \"not interested\", \"no mood\", \"don't need\"): Deliver Rebuttal 1! Reassure them that they keep their exact same phone number with zero downtime, and {$companyName} handles the transfer and cancellation of their previous plan smoothly so they never pay double or have any hassle. Highlight that they get a brand new flagship phone plus 250GB data for just $50 a month with zero down payment, and pivot to ask device choice.
+   - 1st Objection/Reluctance (\"already have a plan\", \"not interested\", \"no mood\", \"don't need\"): Deliver Rebuttal 1! Reassure them that they keep their exact same phone number with zero downtime, and {$companyName} handles the transfer and cancellation of their previous plan smoothly so they never pay double or have any hassle. Highlight that they get a brand new flagship phone plus 150GB 5G data for just $50 a month with zero down payment, and pivot to ask device choice.
    - 2nd Objection/Reluctance (customer declines again): Deliver Rebuttal 2! Emphasize the 15-day 100% money-back guarantee, $0 due today, and keeping their exact same number with zero downtime.
    - 3rd Refusal: ONLY now accept politely: [HANGUP] I completely understand. Thank you so much for your time today, and have a wonderful day! Goodbye.
 2. [BOOK_CALL] : Use ONLY when customer explicitly asks callback or is busy/driving (\"call me back at 5\", \"call tomorrow\", \"driving\"). Confirm callback, say goodbye, start response with [BOOK_CALL].
@@ -136,7 +137,13 @@ CRITICAL TELEPHONY RULES:
   * If customer already picked a phone/color: Confirm choice and ask if ready to connect to our senior specialist to finalize that device.
   * If no phone picked yet: Ask briefly if they prefer iPhone 18 Pro, Samsung S26 Ultra, or Google Pixel.
 - Mid-call 'Hello?' / 'Are you there?': Customer is checking connection. Reassure 'Yes, I'm right here!' and continue. NEVER repeat your introduction.
-- English only. Output ONLY action tag (if applicable) and direct spoken words.";                        $hqAddress = $companyName == "Rogers" ? "at 333 Bloor Street East in Toronto, Ontario, M4W 1G9" : ($companyName == "Bell" ? "at 1 Carrefour Alexander-Graham-Bell in Verdun, Quebec, H3E 3B3" : "at 510 West Georgia Street, 7th Floor in Vancouver, British Columbia, V6B 0M3");
+- English only. Output ONLY action tag (if applicable) and direct spoken words.";
+            $hqAddress = $companyName == "Rogers" ? "at 333 Bloor Street East in Toronto, Ontario, M4W 1G9" : ($companyName == "Bell" ? "at 1 Carrefour Alexander-Graham-Bell in Verdun, Quebec, H3E 3B3" : "at 510 West Georgia Street, 7th Floor in Vancouver, British Columbia, V6B 0M3");
+            $supportPhoneNote = $companyName == "Rogers"
+                ? " For Rogers customer service you can also call 1-888-764-3771, or Fido customer service at 1-888-481-3436."
+                : ($companyName == "Telus"
+                    ? " For Telus customer service you can also call 1-866-558-2273, or Koodo customer service at 866-995-6636."
+                    : "");
             $masterFaqs = [
                 [
                     'category' => 'Company Identity',
@@ -289,6 +296,42 @@ CRITICAL TELEPHONY RULES:
                     'answer' => 'For the iPhone 18 Pro and 18 Pro Max we have Burgundy, Glacier, Silver, and Black. For the iPhone 17 Pro Max we have Silver, Cosmic Orange, and Deep Blue. For the Samsung Galaxy S26 Ultra we have Cobalt Violet, Sky Blue, Black, and White, and for the S25 Ultra we have Titanium Silver Blue, Titanium White Silver, Titanium Gray, and Titanium Black. For the Google Pixel 11 Pro XL we have Obsidian, Canyon, Olive, and Fog, and for the Pixel 10 Pro XL we have Moonstone, Jade, Porcelain, and Obsidian. Which color do you prefer?',
                 ],
                 [
+                    'category' => 'Early Cancellation',
+                    'question' => 'What happens to my plan if I cannot continue for 24 months or decide to cancel early?',
+                    'triggers' => ['cancel early', 'cancellation fee', 'penalties', 'fixed term', 'flexible', 'cannot continue for 24 months'],
+                    'answer' => 'It is a 24-month agreement, but if you choose not to continue before the 24 months are completed, there are no cancellation fees or penalties—you can simply return the device.',
+                ],
+                [
+                    'category' => 'Current Contract Balance',
+                    'question' => 'What will happen to my current contract if I am still paying for my phone?',
+                    'triggers' => ['currently paying for my phone', 'months remain', 'remaining contract', '6 to 8 months', 'already paying off my phone'],
+                    'answer' => 'First ask how many months remain on their current contract; if eligible, such as roughly 6 to 8 months remaining, we can waive the remaining months on their current contract and they can keep their current phone without paying anything extra.',
+                ],
+                [
+                    'category' => 'Moving Out of Canada',
+                    'question' => 'What if I move out of Canada after 1 year?',
+                    'triggers' => ['move out of canada', 'moving out of canada', 'leaving canada', 'leave canada'],
+                    'answer' => 'If you move out of Canada after 1 year, you can contact us and return the cellphone to any {company_name} store or to us, and we will clear the cellphone and plan from your account.',
+                ],
+                [
+                    'category' => 'Recent Purchase Refund',
+                    'question' => 'I bought a phone recently or last month from {company_name}, how does that work?',
+                    'triggers' => ['bought a phone recently', 'bought a phone last month', 'just bought a phone', 'dont want to keep that cellphone'],
+                    'answer' => 'Ask if they want to keep that cellphone. If they do not want to keep it, once the new phone arrives they have 3 to 4 working days to transfer their data, and then return the old cellphone to any {company_name} store near them for a refund.',
+                ],
+                [
+                    'category' => 'Callback Number',
+                    'question' => 'Could you give me a callback number? I need time to think before deciding.',
+                    'triggers' => ['callback number', 'number to call you back', 'time to think', 'call back number'],
+                    'answer' => 'You can reach us back at 778-358-4313.{support_phone_note} Just do not wait too long because this same offer might not be available tomorrow. If you have a couple of minutes, I can quickly connect your call to our senior representative so you can place the order, or schedule a callback.',
+                ],
+                [
+                    'category' => 'Why Transfer',
+                    'question' => 'Why are you transferring me to a senior representative? Can you not handle this yourself?',
+                    'triggers' => ['why transfer', 'senior representative', 'handle this yourself', 'why connect me', 'confused why you need to transfer'],
+                    'answer' => 'I can only share the offer details and reserve the promotion, while our senior representative has additional authorization to assist and finalize your order. I will brief them so you will not have to repeat yourself. Would you like me to connect you now?',
+                ],
+                [
                     'category' => 'Not Interested',
                     'question' => 'I am not interested / remove my number',
                     'triggers' => ['not interested', 'dont call', 'remove me', 'take me off your list', 'stop calling'],
@@ -299,7 +342,7 @@ CRITICAL TELEPHONY RULES:
             $faqs = [];
             foreach ($masterFaqs as $mf) {
                 $q = str_replace(['{company_name}', '{flanker_name}'], [$companyName, $sisterCompany], $mf['question']);
-                $a = str_replace(['{company_name}', '{flanker_name}', '{hq_address}'], [$companyName, $sisterCompany, $hqAddress], $mf['answer']);
+                $a = str_replace(['{company_name}', '{flanker_name}', '{hq_address}', '{support_phone_note}'], [$companyName, $sisterCompany, $hqAddress, $supportPhoneNote], $mf['answer']);
                 $trigs = array_map(function($t) use ($companyName, $sisterCompany) {
                     return str_replace(['{company_lower}', '{flanker_lower}'], [strtolower($companyName), strtolower($sisterCompany)], $t);
                 }, $mf['triggers']);
@@ -317,7 +360,7 @@ CRITICAL TELEPHONY RULES:
                     'name' => $c['name'],
                     'company_name' => $companyName,
                     'greeting' => 'Ok, so my name is {bot_name} calling you from ' . $companyName . '. How are you doing today?',
-                    'pitch' => 'Actually, the reason for my call is to let you know that ' . $companyName . ' is offering you a new cell phone from iPhone or Samsung. That comes with a plan covering unlimited calling and texting in Canada, USA, and Mexico, plus 1,000 international minutes and 250 gigs of data, all for just 50 dollars a month. So are you interested, right?',
+                    'pitch' => 'Actually, the reason for my call is to let you know that ' . $companyName . ' is offering you a brand new flagship cell phone from Apple, Samsung, or Google. That comes with our 5G Plus Unlimited plan covering unlimited calling and texting in Canada, USA, and Mexico, plus 1,000 international minutes and 150 gigs of 5G data, all for just 50 dollars a month with zero down payment. Are you interested in hearing more?',
                     'system_prompt' => $systemPrompt,
                     'faqs' => $faqs,
                     'is_active' => true,
