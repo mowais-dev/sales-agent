@@ -1,6 +1,6 @@
 # 00 — Current Project Context & Live State
 
-> **Last Verified State:** December 15, 2026  
+> **Last Verified State:** December 16, 2026 (**Git Checkpoint: `v2.4-checkpoint`**)
 > **Primary Workspace Path:** `E:\laragon\www\python_app (1)` *(Windows directory junction `C:\laragon\www\python_app (1)` ↔ `E:\laragon\www\python_app (1)` active)*
 
 ---
@@ -63,3 +63,29 @@ These minor items were observed in our last QA pass and are good candidates if f
    - `python_app/local_agent.py` still runs its own local `is_speaker_echo()` on `stt_result` (`lines 720–740`) containing `"250 gigs of data"` / `"which phone brand do you normally prefer"`. Keeping both aligned prevents any edge-case false suppressions.
 4. **Laravel DB Reseed Caution (`knowledge_bases` vs `scripts.faqs`):**
    - Re-running `BotSystemSeeder` updates `scripts.faqs` to 26 items (with legacy `250GB` strings in `BotSystemSeeder.php`, which `call_instance_server.py` normalizes to `150 GB` at runtime). Any separate rows stored in `knowledge_bases` must not be accidentally wiped without re-importing Abbas's CSV. Therefore, Abbas's key rules (`150 GB`, `5G Plus Unlimited`, `512 GB = $35/$55`, `1 TB = $40/$60`, `$20` plan-only, `3–4` working days, spouse/courier pickup, exact colors) are also baked directly into `call_instance_server.py`.
+
+---
+
+## 4. Checkpoint `v2.4-checkpoint` & Field Testing Review (Dec 16, 2026)
+
+- **Git Checkpoint Tag:** `v2.4-checkpoint` (`main` branch baseline before turn-taking & pacing tuning)
+- **Source Feedback:** 7 closer/tester WhatsApp voice notes stored in `clientreview/` (`2026-12-16 8.44.50–52 PM`).
+
+### What Is Working at This Checkpoint
+- Opening/greeting (`0ms` RAM playback) and full Turn 2 pitch (`150 GB`, `$50/mo`, `zero down payment`).
+- Cooperative/interested customers flow cleanly through brand/color choice → senior specialist `[TRANSFER]` (`52/53` automated QA checks + `10/10` deep call stress test).
+- `63` emotional interjections, F5-TTS GPU semaphore stabilization, Rogers Toronto Ontario postal pronunciation (`M four W, one G nine`), and VICIdial auto-transfer/dispo bridge.
+
+### Verified Gaps & Next Action Queue (From `clientreview/` Live Call Testing)
+1. **Premature Cut-Off / Half-Heard Questions (`local_agent.py` lines `371–377`, `1773–1800`):**
+   - `SmartTurnDetector(threshold=0.40)` + `SMART_TURN_MIN_SILENCE = 0.45s` + `SMART_TURN_MAX_SILENCE = 1.20s` cuts callers off during natural mid-question pauses, firing `0ms` pre-LLM reactions and replies on half a question.
+   - **Planned Fix:** Increase Smart Turn `threshold` (`~0.68`), `MIN_SILENCE` (`0.75s`), `MAX_SILENCE` (`1.80s`), re-evaluate continuously every `200ms`, and allow fast turn yielding/stitching if the caller keeps speaking.
+2. **First `0.70s` Barge-In Lockout (`local_agent.py` lines `1687–1688`):**
+   - After premature trigger, `bot_speaking_duration > 0.70` + `4` frames prevents Sarah from stopping immediately when the caller continues talking.
+   - **Planned Fix:** Tighten Turn 2+ barge-in lockout down to `~0.25s`.
+3. **Rushed Explanations & Zero Inter-Sentence Gaps (`f5_server.py` line `41`, `local_agent.py` lines `1072–1347`):**
+   - Base `speed=0.70` with `90ms` trim and `0ms` queue gap causes rapid-fire answers and rushes straight into funnel prompts (`"Which color do you like?"`) without human breathing room.
+   - **Planned Fix:** Lower default `speed` (`~0.63`) and insert `~180–220ms` silent gaps between `.` / `?` sentence chunks.
+4. **Mid-Q&A Funnel Pushing (`call_instance_server.py`):**
+   - When skeptical callers ask 3–4 cross-questions in sequence, Sarah must answer patiently and pause (`"Does that make sense?"`) before pushing device/color selection.
+5. **Missing Q&As:** `clientreview/` tester notes mention 2–3 newly typed questions pending addition to Laravel & `call_instance_server.py`.

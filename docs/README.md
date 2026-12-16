@@ -68,4 +68,5 @@
 | `laravel_app/` | Laravel 11+ backend CMS, SQLite/DB migrations, `BotSystemSeeder.php`, controllers, Blade views, and `CallAuditService.php` |
 | `chrome_extension/chrome_extension/` | Manifest V3 extension (`manifest.json`, `bridge_main.js`, `content.js`, `popup.html`, `popup.js`) |
 | `v8/` | Virtual audio drivers (`VBCABLE_Driver_Pack45.zip`, `hifiv8/HiFiCableAsioBridgeSetup.exe`) |
+| `clientreview/` | Field tester / closer WhatsApp audio reviews (`Dec 16, 2026` feedback recordings) |
 | `docs/` | This developer & agent documentation suite |
