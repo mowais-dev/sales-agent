@@ -5,8 +5,8 @@
   "default_bot_id": "720491",
   "vicidial_port": 8765,
   "auto_ssh_tunnel": true,
-  "ssh_host": "149.36.0.35",
-  "ssh_port": 33233,
+  "ssh_host": "213.173.109.202",
+  "ssh_port": 10538,
   "ssh_user": "root",
   "ssh_key_file": "id_ed25519"
 }
