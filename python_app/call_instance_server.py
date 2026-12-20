@@ -18,6 +18,9 @@ import json
 import re
 import random
 import asyncio
+import hashlib
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, Dict, Any, List
 import numpy as np
 import soundfile as sf
@@ -140,34 +143,47 @@ except Exception as e:
 app = FastAPI(title="Call Instance Server Engine")
 
 WHISPER_MODEL = None
-VLLM_URL = "http://127.0.0.1:8000/v1/chat/completions"
-F5_TTS_URL = "http://127.0.0.1:8004/tts"
+VLLM_URL = os.environ.get("VLLM_URL", "http://127.0.0.1:8000/v1/chat/completions")
+F5_TTS_URL = os.environ.get("F5_TTS_URL", "http://127.0.0.1:8004/tts")
+_raw_f5_urls = os.environ.get("F5_TTS_URLS", "").strip()
+F5_TTS_URLS: List[str] = [u.strip() for u in _raw_f5_urls.split(",") if u.strip()] if _raw_f5_urls else [F5_TTS_URL]
+WHISPER_NUM_WORKERS = max(1, int(os.environ.get("WHISPER_NUM_WORKERS", "2")))
+_STT_EXECUTOR = ThreadPoolExecutor(max_workers=max(4, WHISPER_NUM_WORKERS * 2))
+
+TTS_CACHE_DIR = "/workspace/tts_cache" if os.path.isdir("/workspace") else os.path.join(os.path.dirname(__file__), "tts_cache")
+os.makedirs(TTS_CACHE_DIR, exist_ok=True)
+_PCM_TTS_CACHE: "OrderedDict[str, tuple]" = OrderedDict()
+_PCM_TTS_CACHE_MAX = 2500
 
 _VLLM_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 _F5_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
-_F5_SEMAPHORE: Optional[asyncio.Semaphore] = None
+_F5_WORKER_QUEUE: Optional[asyncio.Queue] = None
 
-def get_f5_semaphore() -> asyncio.Semaphore:
-    global _F5_SEMAPHORE
-    if _F5_SEMAPHORE is None:
-        _F5_SEMAPHORE = asyncio.Semaphore(1)
-    return _F5_SEMAPHORE
+def get_f5_worker_queue() -> asyncio.Queue:
+    """Async pool of idle F5-TTS worker URLs; scales automatically across all spawned worker ports."""
+    global _F5_WORKER_QUEUE
+    if _F5_WORKER_QUEUE is None:
+        _F5_WORKER_QUEUE = asyncio.Queue()
+        for url in F5_TTS_URLS:
+            _F5_WORKER_QUEUE.put_nowait(url)
+    return _F5_WORKER_QUEUE
 
 def get_vllm_client() -> httpx.AsyncClient:
     global _VLLM_HTTP_CLIENT
     if _VLLM_HTTP_CLIENT is None or _VLLM_HTTP_CLIENT.is_closed:
         _VLLM_HTTP_CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(25.0, connect=5.0),
-            limits=httpx.Limits(max_connections=64, max_keepalive_connections=32)
+            timeout=httpx.Timeout(30.0, connect=5.0),
+            limits=httpx.Limits(max_connections=128, max_keepalive_connections=64)
         )
     return _VLLM_HTTP_CLIENT
 
 def get_f5_client() -> httpx.AsyncClient:
     global _F5_HTTP_CLIENT
     if _F5_HTTP_CLIENT is None or _F5_HTTP_CLIENT.is_closed:
+        max_conn = max(64, len(F5_TTS_URLS) * 16)
         _F5_HTTP_CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(15.0, connect=5.0),
-            limits=httpx.Limits(max_connections=64, max_keepalive_connections=32)
+            timeout=httpx.Timeout(20.0, connect=5.0),
+            limits=httpx.Limits(max_connections=max_conn, max_keepalive_connections=max_conn)
         )
     return _F5_HTTP_CLIENT
 
@@ -186,14 +202,14 @@ TELECOM_INITIAL_PROMPT = (
 def get_whisper():
     global WHISPER_MODEL
     if WHISPER_MODEL is None and WhisperModel is not None:
-        print("⚡ Loading Faster-Whisper (large-v2) on CUDA FP16 with VAD (5/5 Accent Mode)...", flush=True)
-        WHISPER_MODEL = WhisperModel("large-v2", device="cuda", compute_type="float16")
+        print(f"⚡ Loading Faster-Whisper (large-v2) on CUDA FP16 (num_workers={WHISPER_NUM_WORKERS})...", flush=True)
+        WHISPER_MODEL = WhisperModel("large-v2", device="cuda", compute_type="float16", num_workers=WHISPER_NUM_WORKERS)
         # Warm up CUDA kernel immediately so Call #1 Turn #1 has zero cold-start delay
         try:
             _ = list(WHISPER_MODEL.transcribe(np.zeros(8000, dtype=np.float32), beam_size=1, language="en")[0])
         except Exception:
             pass
-        print("✓ Faster-Whisper (large-v2) Ready & Warmed on CUDA!", flush=True)
+        print(f"✓ Faster-Whisper (large-v2) Ready & Warmed ({WHISPER_NUM_WORKERS} workers | {len(F5_TTS_URLS)} F5-TTS workers)!", flush=True)
     return WHISPER_MODEL
 
 @app.on_event("startup")
@@ -786,6 +802,10 @@ def health():
         "engine": "Call-Instance-Server",
         "active_sessions": len(SESSIONS),
         "whisper_loaded": (WHISPER_MODEL is not None),
+        "whisper_workers": WHISPER_NUM_WORKERS,
+        "f5_workers": len(F5_TTS_URLS),
+        "f5_urls": F5_TTS_URLS,
+        "tts_cache_entries": len(_PCM_TTS_CACHE),
         "interjections_cached": len(GLOBAL_INTERJECTIONS.clips) if GLOBAL_INTERJECTIONS else 0
     }
 
@@ -883,8 +903,8 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                     def _transcribe():
                         segs, info = whisper.transcribe(
                             full_audio,
-                            beam_size=3,
-                            best_of=3,
+                            beam_size=2,
+                            best_of=2,
                             temperature=0.0,
                             without_timestamps=True,
                             language="en",
@@ -896,7 +916,7 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             return ""
                         return " ".join(s.text for s in segs).strip()
 
-                    user_text = await loop.run_in_executor(None, _transcribe)
+                    user_text = await loop.run_in_executor(_STT_EXECUTOR, _transcribe)
                     stt_ms = (time.time() - t_stt_start) * 1000
 
                     # Reject empty or common hallucination artifacts
@@ -1411,31 +1431,80 @@ def clean_speech_text(text: str) -> str:
     t = re.sub(r'\s+', ' ', t).strip()
     return t
 
+def _cache_put_pcm(cache_key: str, pcm_bytes: bytes, sr: int):
+    _PCM_TTS_CACHE[cache_key] = (pcm_bytes, sr)
+    _PCM_TTS_CACHE.move_to_end(cache_key)
+    while len(_PCM_TTS_CACHE) > _PCM_TTS_CACHE_MAX:
+        _PCM_TTS_CACHE.popitem(last=False)
+
+def _read_disk_cache(disk_path: str):
+    data, sr = sf.read(disk_path, dtype="int16")
+    return data.tobytes(), sr
+
+def _write_disk_cache(disk_path: str, wav_bytes: bytes):
+    tmp_path = f"{disk_path}.{os.getpid()}.{int(time.time()*1000)}.tmp"
+    with open(tmp_path, "wb") as wf:
+        wf.write(wav_bytes)
+    os.replace(tmp_path, disk_path)
+
 async def _fetch_tts_pcm(text: str, cancel_event: asyncio.Event):
-    """Synthesizes a single chunk via persistent keep-alive F5-TTS connection (1-at-a-time GPU semaphore to prevent multi-chunk CUDA contention)."""
+    """Synthesizes a single chunk using pre-lock RAM/disk cache first, then an auto-scaled F5-TTS worker pool."""
     if cancel_event.is_set():
         return None
     try:
         clean_text = clean_speech_text(text)
         if not clean_text:
             return None
-        async with get_f5_semaphore():
+
+        nfe_step = 6
+        base_speed = 0.63
+        cache_key = hashlib.sha256(f"{clean_text}|{nfe_step}|{base_speed:.3f}".encode("utf-8")).hexdigest()
+
+        # 1. Instant RAM Cache Hit (zero GPU lock / zero worker queue wait!)
+        cached = _PCM_TTS_CACHE.get(cache_key)
+        if cached is not None:
+            _PCM_TTS_CACHE.move_to_end(cache_key)
+            pcm_bytes, sr = cached
+            return (clean_text, pcm_bytes, 0.1, sr)
+
+        # 2. Persistent Disk Cache Hit (survives pod restarts on /workspace; offloaded off event loop)
+        loop = asyncio.get_running_loop()
+        disk_path = os.path.join(TTS_CACHE_DIR, f"{cache_key}.wav")
+        if await loop.run_in_executor(None, os.path.exists, disk_path):
+            try:
+                pcm_bytes, sr = await loop.run_in_executor(None, _read_disk_cache, disk_path)
+                _cache_put_pcm(cache_key, pcm_bytes, sr)
+                return (clean_text, pcm_bytes, 0.5, sr)
+            except Exception:
+                pass
+
+        # 3. Synthesize on next available F5-TTS worker in the auto-scaled pool
+        worker_q = get_f5_worker_queue()
+        worker_url = await worker_q.get()
+        try:
             if cancel_event.is_set():
                 return None
             t0 = time.time()
             client = get_f5_client()
             res = await client.post(
-                F5_TTS_URL,
-                json={"gen_text": clean_text, "nfe_step": 6, "speed": 0.63}
+                worker_url,
+                json={"gen_text": clean_text, "nfe_step": nfe_step, "speed": base_speed}
             )
             if res.status_code == 200 and not cancel_event.is_set():
                 wav_bytes = res.content
                 tts_ms = (time.time() - t0) * 1000
-                print(f"⚡ [F5-TTS Synthesized in {tts_ms:.0f}ms]: \"{clean_text}\"", flush=True)
+                print(f"⚡ [F5-TTS {worker_url.split(':')[-1].split('/')[0]} in {tts_ms:.0f}ms]: \"{clean_text}\"", flush=True)
                 with io.BytesIO(wav_bytes) as bio:
                     data, sr = sf.read(bio, dtype="int16")
                     pcm_bytes = data.tobytes()
+                _cache_put_pcm(cache_key, pcm_bytes, sr)
+                try:
+                    await loop.run_in_executor(None, _write_disk_cache, disk_path, wav_bytes)
+                except Exception:
+                    pass
                 return (clean_text, pcm_bytes, tts_ms, sr)
+        finally:
+            worker_q.put_nowait(worker_url)
     except Exception as e:
         print(f"TTS synthesis error for '{text}': {e}", flush=True)
     return None

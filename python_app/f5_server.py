@@ -10,6 +10,7 @@ else:
 import io
 import time
 import glob
+import argparse
 from pathlib import Path
 from typing import Optional
 import soundfile as sf
@@ -111,11 +112,14 @@ def tts_endpoint(req: TTSRequest):
 
 if __name__ == "__main__":
     import uvicorn
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=int(os.environ.get("F5_PORT", "8004")))
+    args = parser.parse_args()
     print("⚡ Pre-warming F5-TTS engine...", flush=True)
     if os.path.exists(DEFAULT_REF_AUDIO):
         try:
             f5tts.infer(ref_file=DEFAULT_REF_AUDIO, ref_text=DEFAULT_REF_TEXT, gen_text="Hello.", nfe_step=6)
         except Exception as e:
             print(f"Warmup warning: {e}")
-    print("⚡ F5-TTS Engine Ready on Port 8004!", flush=True)
-    uvicorn.run(app, host="0.0.0.0", port=8004)
+    print(f"⚡ F5-TTS Engine Ready on Port {args.port}!", flush=True)
+    uvicorn.run(app, host="0.0.0.0", port=args.port)

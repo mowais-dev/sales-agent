@@ -9,16 +9,16 @@
 
 ### Tier 2 — RunPod GPU Server
 - **SSH Target:** `ssh root@103.196.86.110 -p 30304 -i ~/.ssh/id_ed25519` *(Running & verified live with `v2.5`)*
-- **GPU:** NVIDIA GeForce RTX 4090 (`24,564 MiB` VRAM total; `20,568 MiB` used — `15,830 MiB` vLLM, `1,210 MiB` F5-TTS, `3,508 MiB` Call Instance Server)
+- **GPU:** NVIDIA GeForce RTX 4090 (`24,564 MiB` VRAM total; `21,741 MiB` idle / `22,379 MiB` peak under 8 concurrent calls — `14,564 MiB` vLLM, `3 × 1,210 MiB` F5-TTS workers, `3,516 MiB` Call Instance Server)
 - **Port-443 RDP Bridge:** `cloudflared` tunnel forwarding `127.0.0.1:8005` (`https://machine-peterson-overnight-bookstore.trycloudflare.com` / `wss://.../ws_call`) for Database Mart RDP (`38.247.165.155:10029`) where outbound SSH high ports are blocked.
-- **Persistent Storage:** `/workspace` network volume (models, scripts, logs, 63 interjection `.wav` clips)
+- **Persistent Storage:** `/workspace` network volume (models, scripts, logs, 63 interjection `.wav` clips, `/workspace/tts_cache`)
 - **Fast Local Cache:** `/opt/hf_cache` NVMe cache for F5-TTS + Vocos (`HF_HUB_OFFLINE=1` to avoid network FUSE lock stalls)
 
 | Port | Service | Script / Binary | Key Runtime Settings |
 | :--- | :--- | :--- | :--- |
-| **8000** | **vLLM LLM Engine** | `/workspace/venv_llm/bin/python3 -m vllm.entrypoints.openai.api_server` | Model `/workspace/models/Qwen2.5-14B-Instruct-AWQ`, served as `qwen-llm`, `--gpu-memory-utilization 0.70`, `--max-model-len 8192`, `--enable-prefix-caching`, `--compilation-config '{"cudagraph_capture_sizes":[1,2,4,8]}'` |
-| **8004** | **F5-TTS Voice Cloner** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py` | Offline `/opt/hf_cache`, calm base pace `0.63` (`<=0.55` on `>=2` commas, `<=0.58` `<55` chars), `90ms` ending tail, `22ms` raised-cosine fade-out |
-| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (CUDA FP16 + VAD), `63` emotional interjections in RAM, `0ms` pre-LLM reaction dispatcher, `asyncio.Semaphore(1)` on F5-TTS (`speed=0.63`), patient Q&A rules, `"zero down payment"`, `"Toronto, Ontario"` postal TTS (`M four W, one G nine`), full `[` hold & `\[[^\]]*\]` strip guard |
+| **8000** | **vLLM LLM Engine** | `/workspace/venv_llm/bin/python3 -m vllm.entrypoints.openai.api_server` | Auto-scaled by `start_all_services.sh` (`Qwen2.5-14B-Instruct-AWQ`, `qwen-llm`, `--gpu-memory-utilization 0.65` on `24GB`, `0.48` on `48GB`, `0.45` on `80GB`, `0.85` GPU 0 on multi-GPU, `--max-model-len 8192`, `--enable-prefix-caching`, `--compilation-config '{"cudagraph_capture_sizes":[1,2,4,8]}'`) |
+| **8004, 8006, 8007…** | **F5-TTS Voice Cloner Pool** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py --port <p>` | Auto-scaled (`1` / `3` / `6` / `8`+ workers by GPU VRAM & count); offline `/opt/hf_cache`, calm pace `0.63` (`<=0.55` on `>=2` commas, `<=0.58` `<55` chars), `90ms` tail, `22ms` raised-cosine fade |
+| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (`WHISPER_NUM_WORKERS` auto-scaled, dedicated `ThreadPoolExecutor`), `63` RAM interjections, pre-lock RAM/disk PCM TTS cache (`/workspace/tts_cache`), async worker queue across `F5_TTS_URLS`, patient Q&A rules, full `[` hold & `\[[^\]]*\]` strip guard |
 
 > **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`103.196.86.110:30304`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Note that `/opt/hf_cache` and `/opt/venv_*` live in container storage (unlike `/workspace`), so if a brand-new container restarts on the `/workspace` volume, run `/workspace/setup_remote_venvs.sh` and `/workspace/start_all_services.sh` (which mirrors `/workspace/models/huggingface_cache/hub/*` into `/opt/hf_cache/hub/` and waits strictly up to `500s` for vLLM before starting F5-TTS and Call Instance Server).
 
@@ -89,3 +89,9 @@ These minor items were observed in our last QA pass and are good candidates if f
    - Re-verified `9 / 9` multi-turn call scenarios cleanly against live `vLLM` + Laravel `720491` / `720493` payloads (strict catalog colors, `M4W 1G9` HQ pronunciation, full-response action tag scanning).
 3. **Laravel Seeders & Live DB Sync (`laravel_app/`):**
    - Updated and synced live (`sales-agent.developers.ink`, Dec 16): `32` FAQs each for bots `720491`, `720492`, and `720493`, duplicate `#33` pruned cleanly, and carrier support lines active.
+4. **Hardware-Agnostic Multi-Call Auto-Scaling (Dec 20, verified on `103.196.86.110:30304`):**
+   - `start_all_services.sh` auto-detects `GPU_COUNT` + VRAM (`24GB`, `48GB`, `80GB`, or multi-GPU split) and launches matching F5-TTS worker pools (`8004, 8006, 8007…`) + `WHISPER_NUM_WORKERS` with zero hardcoded limits.
+   - `call_instance_server.py` uses a pre-lock RAM/disk PCM TTS cache + `asyncio.Queue` over `F5_TTS_URLS`.
+   - **Stress test on 1 × RTX 4090 (`3` F5-TTS + `2` Whisper workers):**
+     - `5` simultaneous calls: **`5 / 5`** succeeded (`0` errors; STT p50 `743ms`, 1st audio min `385ms` / p50 `1,018ms`).
+     - `8` simultaneous calls: **`8 / 8`** succeeded (`0` errors; STT p50 `1,188ms`, 1st audio min `430ms` / p50 `1,623ms`; peak VRAM `22,379 / 24,564 MiB`; `38` cached TTS entries; F5 load spread across `8004` / `8006` / `8007`).
