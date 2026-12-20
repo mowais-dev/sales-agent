@@ -1,6 +1,6 @@
 # 00 — Current Project Context & Live State
 
-> **Last Verified State:** December 19, 2026 (`v2.5` deployed & verified live on pod `149.36.0.126:49531`; baseline `v2.4-checkpoint` preserved on Git)
+> **Last Verified State:** December 20, 2026 (`v2.5` deployed & verified live on pod `103.196.86.110:30304`; baseline `v2.4-checkpoint` preserved on Git)
 > **Primary Workspace Path:** `D:\laragon\www\sales_agent` *(Windows directory junction `C:\laragon\www\python_app (1)` ↔ `D:\laragon\www\sales_agent` active)*
 
 ---
@@ -8,8 +8,9 @@
 ## 1. Active Infrastructure & Coordinates
 
 ### Tier 2 — RunPod GPU Server
-- **SSH Target:** `ssh root@149.36.0.126 -p 49531 -i ~/.ssh/id_ed25519` *(Running & verified live with `v2.5`)*
-- **GPU:** NVIDIA GeForce RTX 4090 (`24,564 MiB` VRAM total; `20,590 MiB` used — `15,832 MiB` vLLM, `1,230 MiB` F5-TTS, `3,508 MiB` Call Instance Server)
+- **SSH Target:** `ssh root@103.196.86.110 -p 30304 -i ~/.ssh/id_ed25519` *(Running & verified live with `v2.5`)*
+- **GPU:** NVIDIA GeForce RTX 4090 (`24,564 MiB` VRAM total; `20,568 MiB` used — `15,830 MiB` vLLM, `1,210 MiB` F5-TTS, `3,508 MiB` Call Instance Server)
+- **Port-443 RDP Bridge:** `cloudflared` tunnel forwarding `127.0.0.1:8005` (`https://machine-peterson-overnight-bookstore.trycloudflare.com` / `wss://.../ws_call`) for Database Mart RDP (`38.247.165.155:10029`) where outbound SSH high ports are blocked.
 - **Persistent Storage:** `/workspace` network volume (models, scripts, logs, 63 interjection `.wav` clips)
 - **Fast Local Cache:** `/opt/hf_cache` NVMe cache for F5-TTS + Vocos (`HF_HUB_OFFLINE=1` to avoid network FUSE lock stalls)
 
@@ -19,7 +20,7 @@
 | **8004** | **F5-TTS Voice Cloner** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py` | Offline `/opt/hf_cache`, calm base pace `0.63` (`<=0.55` on `>=2` commas, `<=0.58` `<55` chars), `90ms` ending tail, `22ms` raised-cosine fade-out |
 | **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (CUDA FP16 + VAD), `63` emotional interjections in RAM, `0ms` pre-LLM reaction dispatcher, `asyncio.Semaphore(1)` on F5-TTS (`speed=0.63`), patient Q&A rules, `"zero down payment"`, `"Toronto, Ontario"` postal TTS (`M four W, one G nine`), full `[` hold & `\[[^\]]*\]` strip guard |
 
-> **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`149.36.0.126:49531`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Note that `/opt/hf_cache` and `/opt/venv_*` live in container storage (unlike `/workspace`), so if a brand-new container restarts on the `/workspace` volume, run `/workspace/setup_remote_venvs.sh` and `/workspace/start_all_services.sh` (which mirrors `/workspace/models/huggingface_cache/hub/*` into `/opt/hf_cache/hub/` and waits strictly up to `500s` for vLLM before starting F5-TTS and Call Instance Server).
+> **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`103.196.86.110:30304`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Note that `/opt/hf_cache` and `/opt/venv_*` live in container storage (unlike `/workspace`), so if a brand-new container restarts on the `/workspace` volume, run `/workspace/setup_remote_venvs.sh` and `/workspace/start_all_services.sh` (which mirrors `/workspace/models/huggingface_cache/hub/*` into `/opt/hf_cache/hub/` and waits strictly up to `500s` for vLLM before starting F5-TTS and Call Instance Server).
 
 ### Tier 1 — Laravel CMS
 - **Live URL:** `https://sales-agent.developers.ink`
@@ -31,7 +32,7 @@
 
 ### Tier 3 — Windows Client & Latest Build
 - **Latest Release Build Target:** Build via `SarahAgent.spec` into `python_app/dist/` (`python_app/dist/` is gitignored in fresh clones)
-- **Pre-Configured for Client PCs:** [config.json](file:///C:/laragon/www/python_app%20(1)/python_app/config.json) (`149.36.0.126:49531`, `Bot #720491`) + `DELL` SSH key [id_ed25519](file:///C:/laragon/www/python_app%20(1)/python_app/id_ed25519) (`F576CB3C...`). Notice `id_ed25519` and `.env` are excluded from Git via `.gitignore`.
+- **Pre-Configured for Client PCs:** [config.json](file:///C:/laragon/www/python_app%20(1)/python_app/config.json) (`103.196.86.110:30304`, `Bot #720491`) + `DELL` SSH key [id_ed25519](file:///C:/laragon/www/python_app%20(1)/python_app/id_ed25519) (`F576CB3C...`). Notice `id_ed25519` and `.env` are excluded from Git via `.gitignore`.
   *(If you boot a new RunPod pod with a new IP/port, only update `ssh_host`/`ssh_port` in `config.json` beside `SarahAgent.exe`.)*
 
 ---
@@ -76,13 +77,13 @@ These minor items were observed in our last QA pass and are good candidates if f
 - Cooperative/interested customers flow cleanly through brand/color choice → senior specialist `[TRANSFER]` (`52/53` automated QA checks + `10/10` deep call stress test).
 - `63` emotional interjections, F5-TTS GPU semaphore stabilization, Rogers Toronto Ontario postal pronunciation (`M four W, one G nine`), and VICIdial auto-transfer/dispo bridge.
 
-### Deployed & Verified in `v2.5` (Pod `149.36.0.126:49531`) vs Remaining Items
+### Deployed & Verified in `v2.5` (Pod `103.196.86.110:30304`) vs Remaining Items
 1. **Local Client (`local_agent.py`):**
    - `SmartTurnDetector(threshold=0.65)`, `SMART_TURN_MIN_SILENCE = 0.72s`, `SMART_TURN_MAX_SILENCE = 1.85s`, continuous `0.25s` re-check.
    - Faster Turn 2+ barge-in yield (`0.25s` + `3` frames `~190ms`) instead of `0.70s` lockout.
    - Cleaned client `is_speaker_echo()` so questions mentioning `$50 a month`, `Apple or Samsung`, or `calling from Rogers` are never dropped.
    - Added natural silent breathing gaps (`140ms` after interjection, `210ms` between sentence chunks).
-2. **Remote Server (`f5_server.py` & `call_instance_server.py` — live on `149.36.0.126:49531`):**
+2. **Remote Server (`f5_server.py` & `call_instance_server.py` — live on `103.196.86.110:30304`):**
    - Calm F5-TTS base speed `0.63` (`<=0.55` on comma lists, `<=0.58` short phrases); clean digit-by-digit phone formatting in `clean_speech_text()` verified via Whisper (`778-358-4313`, `1-888-764-3771`, `649ms`).
    - Added & verified all new KB & Owais WhatsApp scenarios (`6,077 / 8,192` prompt tokens): existing contract balance waiver (`6–8 months` remaining), moving out of Canada (`#33` duplicate filtered), recently bought phone refund (`3–4 working days` transfer + store refund), 24-month early cancellation (zero penalty, return device), direct callback number (`778-358-4313`) + official support lines (`Rogers 1-888-764-3771`, `Fido 1-888-481-3436`, `Telus 1-866-558-2273`, `Koodo 866-995-6636`), and senior specialist transfer explanation.
    - Re-verified `9 / 9` multi-turn call scenarios cleanly against live `vLLM` + Laravel `720491` / `720493` payloads (strict catalog colors, `M4W 1G9` HQ pronunciation, full-response action tag scanning).
