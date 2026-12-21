@@ -28,9 +28,10 @@ class SmartTurnDetector:
         self.threshold = threshold
         self.fe = WhisperFeatureExtractor(chunk_length=8)
         
-        # Optimize ONNX runtime for ultra-fast local CPU inference
+        # Optimize ONNX runtime for ultra-fast local CPU inference without starving audio threads
         so = ort.SessionOptions()
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.intra_op_num_threads = 1
         so.inter_op_num_threads = 1
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         

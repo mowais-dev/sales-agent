@@ -34,7 +34,7 @@ try:
 except ImportError:
     certifi = None
 
-AGENT_VERSION = "v2.5"
+AGENT_VERSION = "v2.6"
 LAST_LARAVEL_ERROR = ""
 
 def _safe_urlopen(req, timeout=10.0):
@@ -112,6 +112,9 @@ SSH_HOST = os.environ.get("RUNPOD_SSH_HOST", "203.57.40.65")
 SSH_PORT = int(os.environ.get("RUNPOD_SSH_PORT", "10066"))
 SSH_USER = os.environ.get("RUNPOD_SSH_USER", "root")
 SSH_KEY_FILE = os.environ.get("RUNPOD_SSH_KEY", "id_ed25519")
+WASAPI_EXCLUSIVE_MODE = "auto"
+AUDIO_BLOCKSIZE = 0
+SMART_TURN_CHECK_INTERVAL = 0.35 if (os.cpu_count() or 4) <= 2 else 0.25
 
 print(f"🚀 SarahAgent {AGENT_VERSION} starting...", flush=True)
 
@@ -127,6 +130,10 @@ if os.path.exists(CONFIG_FILE):
             VICIDIAL_PORT = int(_cfg.get("vicidial_port") or _cfg.get("call_sync_port") or VICIDIAL_PORT)
             if "auto_ssh_tunnel" in _cfg:
                 AUTO_SSH_TUNNEL = bool(_cfg.get("auto_ssh_tunnel"))
+            if "wasapi_exclusive" in _cfg:
+                WASAPI_EXCLUSIVE_MODE = _cfg.get("wasapi_exclusive")
+            if _cfg.get("audio_blocksize"):
+                AUDIO_BLOCKSIZE = int(_cfg.get("audio_blocksize"))
             if _cfg.get("ssh_host"):
                 SSH_HOST = str(_cfg.get("ssh_host")).strip()
             if _cfg.get("ssh_port"):
@@ -666,10 +673,17 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
     mouth_dev = devices[mouth_idx] if mouth_idx is not None else {}
     mon_dev = devices[mon_idx] if mon_idx is not None else {}
 
-    # Tear-free lock for Hi-Fi Cable Input via WASAPI Exclusive
+    # Configure Hi-Fi Cable Input via WASAPI (Exclusive on multi-core desktop; Buffered Shared on low-core VPS/RDP)
     mouth_extra_settings = None
     mouth_sr = int(mouth_dev.get("default_samplerate", 48000))
     mouth_ch = max(1, min(2, mouth_dev.get("max_output_channels", 2)))
+    if isinstance(WASAPI_EXCLUSIVE_MODE, bool):
+        use_exclusive = WASAPI_EXCLUSIVE_MODE
+    elif isinstance(WASAPI_EXCLUSIVE_MODE, str) and WASAPI_EXCLUSIVE_MODE.strip().lower() in ("true", "false"):
+        use_exclusive = (WASAPI_EXCLUSIVE_MODE.strip().lower() == "true")
+    else:
+        use_exclusive = ((os.cpu_count() or 4) > 4 and AUTO_SSH_TUNNEL)
+    eff_blocksize = AUDIO_BLOCKSIZE if AUDIO_BLOCKSIZE > 0 else (512 if use_exclusive else 2048)
 
     mouth_dev_name = (mouth_dev.get("name") or "").lower()
     if "hi-fi cable input" in mouth_dev_name and hasattr(sd, "WasapiSettings"):
@@ -684,22 +698,31 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
                 elif "hi-fi cable input" in nm and d.get("max_output_channels", 0) > 0:
                     wasapi_out_idx = idx
         if wasapi_out_idx is not None:
-            try:
-                ws_ex = sd.WasapiSettings(exclusive=True)
-                sd.check_output_settings(
-                    device=wasapi_out_idx,
-                    samplerate=target_sr,
-                    channels=2,
-                    dtype='float32',
-                    extra_settings=ws_ex
-                )
+            if use_exclusive:
+                try:
+                    ws_ex = sd.WasapiSettings(exclusive=True)
+                    sd.check_output_settings(
+                        device=wasapi_out_idx,
+                        samplerate=target_sr,
+                        channels=2,
+                        dtype='float32',
+                        extra_settings=ws_ex
+                    )
+                    mouth_idx = wasapi_out_idx
+                    mouth_sr = target_sr
+                    mouth_ch = 2
+                    mouth_extra_settings = ws_ex
+                    print(f"✓ Locked Hi-Fi Cable Input to WASAPI Exclusive @ {mouth_sr}Hz 2ch (blocksize={eff_blocksize})", flush=True)
+                except Exception as e:
+                    use_exclusive = False
+                    eff_blocksize = AUDIO_BLOCKSIZE if AUDIO_BLOCKSIZE > 0 else 2048
+                    print(f"Note: WASAPI Exclusive fallback to Shared: {e}", flush=True)
+            if not use_exclusive:
                 mouth_idx = wasapi_out_idx
-                mouth_sr = target_sr
+                mouth_sr = int(devices[wasapi_out_idx].get("default_samplerate", target_sr))
                 mouth_ch = 2
-                mouth_extra_settings = ws_ex
-                print(f"✓ Locked Hi-Fi Cable Input to WASAPI Exclusive @ {mouth_sr}Hz 2ch (Zero Tearing/Zero Crackle)", flush=True)
-            except Exception as e:
-                print(f"Note: WASAPI Exclusive fallback: {e}", flush=True)
+                mouth_extra_settings = None
+                print(f"✓ Bound Hi-Fi Cable Input to WASAPI Shared @ {mouth_sr}Hz 2ch (blocksize={eff_blocksize}, VPS-Safe Buffer)", flush=True)
 
     AUDIO_CONFIG["ear_idx"] = ear_idx
     AUDIO_CONFIG["mouth_idx"] = mouth_idx
@@ -712,6 +735,7 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
     AUDIO_CONFIG["mouth_sr"] = mouth_sr
     AUDIO_CONFIG["mouth_channels"] = mouth_ch
     AUDIO_CONFIG["mouth_extra_settings"] = mouth_extra_settings
+    AUDIO_CONFIG["mouth_blocksize"] = eff_blocksize
     AUDIO_CONFIG["mon_sr"] = int(mon_dev.get("default_samplerate", 48000))
     AUDIO_CONFIG["mon_channels"] = max(1, min(2, mon_dev.get("max_output_channels", 2)))
 
@@ -1139,6 +1163,7 @@ def init_audio_streams():
     mouth_ch = AUDIO_CONFIG.get("mouth_channels", 2)
     mon_sr = AUDIO_CONFIG.get("mon_sr", 48000)
     mon_ch = AUDIO_CONFIG.get("mon_channels", 2)
+    mouth_blocksize = AUDIO_CONFIG.get("mouth_blocksize", 1024)
     MONITOR_STREAM_SR = mon_sr
 
     # 1. Mouth Stream (Hi-Fi Cable Input via WASAPI)
@@ -1150,14 +1175,14 @@ def init_audio_streams():
                 samplerate=mouth_sr,
                 channels=mouth_ch,
                 dtype='float32',
-                blocksize=512,
+                blocksize=mouth_blocksize,
                 extra_settings=extra,
                 callback=mouth_stream_callback
             )
             m_stream.start()
             GLOBAL_STREAMS["mouth"] = m_stream
             mode_desc = "WASAPI Exclusive" if extra is not None else "WASAPI Shared"
-            print(f"✓ AI Mouth stream active (Hi-Fi Cable Input {mode_desc} @ {mouth_sr}Hz {mouth_ch}ch, non-blocking callback)", flush=True)
+            print(f"✓ AI Mouth stream active (Hi-Fi Cable Input {mode_desc} @ {mouth_sr}Hz {mouth_ch}ch, bs={mouth_blocksize}, non-blocking callback)", flush=True)
         except Exception as e:
             print(f"⚠️ [Mouth Stream Error]: {e}", flush=True)
 
@@ -1169,7 +1194,7 @@ def init_audio_streams():
                 samplerate=MONITOR_STREAM_SR,
                 channels=mon_ch,
                 dtype='float32',
-                blocksize=512,
+                blocksize=mouth_blocksize,
                 callback=monitor_stream_callback
             )
             mon_stream.start()
@@ -1780,7 +1805,7 @@ async def _mic_streaming_loop(ws, call_id: str):
                     if SMART_TURN_DETECTOR is not None:
                         # Turn 1 greeting reply uses 650ms; subsequent Q&A turns wait 720ms + re-check every 250ms
                         current_min_silence = 0.65 if is_first_turn else SMART_TURN_MIN_SILENCE
-                        if silence_elapsed >= current_min_silence and (now_check - last_st_check_time) >= 0.25 and len(turn_audio_buffer) >= 4:
+                        if silence_elapsed >= current_min_silence and (now_check - last_st_check_time) >= SMART_TURN_CHECK_INTERVAL and len(turn_audio_buffer) >= 4:
                             last_st_check_time = now_check
                             cat_audio = np.concatenate(turn_audio_buffer).astype(np.float32)
                             is_complete, prob, lat_ms = SMART_TURN_DETECTOR.predict(cat_audio)
