@@ -581,73 +581,43 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
         nm = name.lower()
         return any(k in nm for k in ['cable', 'blackhole', 'virtual', 'vb-audio', 'voicemeeter'])
 
-    ear_cand = None
-    mouth_cand = None
-    mon_cand = None
+    def is_hifi(name):
+        nm = name.lower()
+        return 'hi-fi' in nm or 'hifi' in nm
 
-    # Ear (Input from WhatsApp/Vicidial): Prefer MME 'CABLE Output' (exact legacy setting for reliable waveIn capture)
-    for i, d in enumerate(devices):
-        if d['max_input_channels'] > 0:
-            nm = d['name'].lower()
-            api = get_api_name(d)
-            if 'cable output' in nm and 'hi-fi' not in nm and 'hifi' not in nm and 'mme' in api:
-                ear_cand = i
-                break
-    if ear_cand is None:
-        for i, d in enumerate(devices):
-            if d['max_input_channels'] > 0:
-                nm = d['name'].lower()
-                api = get_api_name(d)
-                if 'cable output' in nm and 'hi-fi' not in nm and 'hifi' not in nm and 'directsound' in api:
-                    ear_cand = i
-                    break
-    if ear_cand is None:
-        for i, d in enumerate(devices):
-            if d['max_input_channels'] > 0:
-                nm = d['name'].lower()
-                if 'cable output' in nm and 'hi-fi' not in nm and 'hifi' not in nm:
-                    ear_cand = i
-                    break
+    def pick_device(is_input, checks):
+        """Return first device index matching the highest-priority predicate in checks."""
+        ch_key = 'max_input_channels' if is_input else 'max_output_channels'
+        for pred in checks:
+            for i, d in enumerate(devices):
+                if d.get(ch_key, 0) > 0:
+                    nm = (d.get('name') or '').lower()
+                    api = get_api_name(d)
+                    if pred(nm, api):
+                        return i
+        return None
 
-    # Mouth (Output to WhatsApp/Vicidial mic): Prefer WASAPI 'Hi-Fi Cable Input'
-    for i, d in enumerate(devices):
-        if d['max_output_channels'] > 0:
-            nm = d['name'].lower()
-            api = get_api_name(d)
-            if ('hi-fi cable input' in nm or 'hifi cable input' in nm) and 'wasapi' in api:
-                mouth_cand = i
-                break
-    if mouth_cand is None:
-        for i, d in enumerate(devices):
-            if d['max_output_channels'] > 0:
-                nm = d['name'].lower()
-                api = get_api_name(d)
-                if 'cable input' in nm and 'wasapi' in api:
-                    mouth_cand = i
-                    break
-    if mouth_cand is None:
-        for i, d in enumerate(devices):
-            if d['max_output_channels'] > 0:
-                nm = d['name'].lower()
-                if 'hi-fi cable input' in nm or 'hifi cable input' in nm or 'cable input' in nm:
-                    mouth_cand = i
-                    break
+    # Ear (Input from WhatsApp/Vicidial): Prefer MME 'CABLE Output', fallback DirectSound/any/VB-Audio Virtual Cable
+    ear_cand = pick_device(True, [
+        lambda nm, api: 'cable output' in nm and not is_hifi(nm) and '16 ch' not in nm and 'mme' in api,
+        lambda nm, api: 'cable output' in nm and not is_hifi(nm) and '16 ch' not in nm and 'directsound' in api,
+        lambda nm, api: 'cable output' in nm and not is_hifi(nm) and '16 ch' not in nm,
+        lambda nm, api: 'vb-audio virtual cable' in nm and not is_hifi(nm) and '16 ch' not in nm,
+    ])
+
+    # Mouth (Output to WhatsApp/Vicidial mic): Prefer WASAPI Hi-Fi Cable ('Hi-Fi Cable Input' OR 'Speakers (VB-Audio Hi-Fi Cable)')
+    mouth_cand = pick_device(False, [
+        lambda nm, api: is_hifi(nm) and '16 ch' not in nm and 'wasapi' in api,
+        lambda nm, api: is_hifi(nm) and '16 ch' not in nm,
+        lambda nm, api: 'cable input' in nm and '16 ch' not in nm and 'wasapi' in api,
+        lambda nm, api: 'cable input' in nm and '16 ch' not in nm,
+    ])
 
     # Monitor (Physical Speakers for operator): Prefer WASAPI Realtek / Speakers
-    for i, d in enumerate(devices):
-        if d['max_output_channels'] > 0:
-            nm = d['name'].lower()
-            api = get_api_name(d)
-            if not is_virtual(nm) and any(k in nm for k in ['speaker', 'headphone', 'realtek', 'built-in']) and 'wasapi' in api:
-                mon_cand = i
-                break
-    if mon_cand is None:
-        for i, d in enumerate(devices):
-            if d['max_output_channels'] > 0:
-                nm = d['name'].lower()
-                if not is_virtual(nm) and any(k in nm for k in ['speaker', 'headphone', 'realtek', 'built-in']):
-                    mon_cand = i
-                    break
+    mon_cand = pick_device(False, [
+        lambda nm, api: not is_virtual(nm) and any(k in nm for k in ['speaker', 'headphone', 'realtek', 'built-in']) and 'wasapi' in api,
+        lambda nm, api: not is_virtual(nm) and any(k in nm for k in ['speaker', 'headphone', 'realtek', 'built-in']),
+    ])
 
     def match_arg(val, is_input=True):
         if val is None:
@@ -686,18 +656,19 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
     eff_blocksize = AUDIO_BLOCKSIZE if AUDIO_BLOCKSIZE > 0 else (512 if use_exclusive else 2048)
 
     mouth_dev_name = (mouth_dev.get("name") or "").lower()
-    if "hi-fi cable input" in mouth_dev_name and hasattr(sd, "WasapiSettings"):
+    if is_hifi(mouth_dev_name) and hasattr(sd, "WasapiSettings"):
         target_sr = 44100
         wasapi_out_idx = None
         for idx, d in enumerate(devices):
             api_name = get_api_name(d)
             if "wasapi" in api_name:
                 nm = (d.get("name") or "").lower()
-                if "hi-fi cable output" in nm and d.get("max_input_channels", 0) > 0:
+                if is_hifi(nm) and "16 ch" not in nm and d.get("max_input_channels", 0) > 0:
                     target_sr = int(d.get("default_samplerate", 44100))
-                elif "hi-fi cable input" in nm and d.get("max_output_channels", 0) > 0:
+                elif is_hifi(nm) and "16 ch" not in nm and d.get("max_output_channels", 0) > 0:
                     wasapi_out_idx = idx
         if wasapi_out_idx is not None:
+            actual_mouth_name = devices[wasapi_out_idx].get("name", "Hi-Fi Cable Input")
             if use_exclusive:
                 try:
                     ws_ex = sd.WasapiSettings(exclusive=True)
@@ -712,7 +683,7 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
                     mouth_sr = target_sr
                     mouth_ch = 2
                     mouth_extra_settings = ws_ex
-                    print(f"✓ Locked Hi-Fi Cable Input to WASAPI Exclusive @ {mouth_sr}Hz 2ch (blocksize={eff_blocksize})", flush=True)
+                    print(f"✓ Locked {actual_mouth_name} to WASAPI Exclusive @ {mouth_sr}Hz 2ch (blocksize={eff_blocksize})", flush=True)
                 except Exception as e:
                     use_exclusive = False
                     eff_blocksize = AUDIO_BLOCKSIZE if AUDIO_BLOCKSIZE > 0 else 2048
@@ -722,7 +693,8 @@ def resolve_audio_tunnels(ear_arg=None, mouth_arg=None, mon_arg=None):
                 mouth_sr = int(devices[wasapi_out_idx].get("default_samplerate", target_sr))
                 mouth_ch = 2
                 mouth_extra_settings = None
-                print(f"✓ Bound Hi-Fi Cable Input to WASAPI Shared @ {mouth_sr}Hz 2ch (blocksize={eff_blocksize}, VPS-Safe Buffer)", flush=True)
+                print(f"✓ Bound {actual_mouth_name} to WASAPI Shared @ {mouth_sr}Hz 2ch (blocksize={eff_blocksize}, VPS-Safe Buffer)", flush=True)
+            mouth_dev = devices[mouth_idx]
 
     AUDIO_CONFIG["ear_idx"] = ear_idx
     AUDIO_CONFIG["mouth_idx"] = mouth_idx
@@ -1182,7 +1154,8 @@ def init_audio_streams():
             m_stream.start()
             GLOBAL_STREAMS["mouth"] = m_stream
             mode_desc = "WASAPI Exclusive" if extra is not None else "WASAPI Shared"
-            print(f"✓ AI Mouth stream active (Hi-Fi Cable Input {mode_desc} @ {mouth_sr}Hz {mouth_ch}ch, bs={mouth_blocksize}, non-blocking callback)", flush=True)
+            mouth_label = AUDIO_CONFIG.get("mouth_name") or "AI Mouth"
+            print(f"✓ AI Mouth stream active ({mouth_label} {mode_desc} @ {mouth_sr}Hz {mouth_ch}ch, bs={mouth_blocksize}, non-blocking callback)", flush=True)
         except Exception as e:
             print(f"⚠️ [Mouth Stream Error]: {e}", flush=True)
 
@@ -1659,6 +1632,7 @@ async def _mic_streaming_loop(ws, call_id: str):
         last_st_check_time = 0.0
 
         turn1_silence_start = None
+        turn1_stt_wait_until = 0.0
         is_first_turn = True
         midcall_silence_start = None
         presence_check_done = False
@@ -1744,9 +1718,9 @@ async def _mic_streaming_loop(ws, call_id: str):
 
             # 2. Silence / Dead Air Watchdog (Active when bot is not speaking and customer is not speaking)
             if not BOT_IS_TALKING.is_set() and not is_speaking:
-                # A. Turn 1 Dead Air: No verified customer speech within 8.0s after greeting completed
+                # A. Turn 1 Dead Air: No verified customer speech within 8.0s after greeting completed (pause while awaiting Turn-1 STT)
                 if not CUSTOMER_VERIFIED_SPEECH[0]:
-                    if turn1_silence_start is not None and (now - turn1_silence_start) >= 8.0:
+                    if turn1_silence_start is not None and (now - turn1_silence_start) >= 8.0 and now >= turn1_stt_wait_until:
                         print("\n🔇 [Dead Air Detected] No customer voice detected within 8.0s at start of call!", flush=True)
                         print("🛑 Automated Hangup & Disposition 'DAIR - Dead Air' dispatched to dialer!", flush=True)
                         queue_command("hangup_and_dispo", dispo="DAIR")
@@ -1810,6 +1784,8 @@ async def _mic_streaming_loop(ws, call_id: str):
                             cat_audio = np.concatenate(turn_audio_buffer).astype(np.float32)
                             is_complete, prob, lat_ms = SMART_TURN_DETECTOR.predict(cat_audio)
                             if is_complete:
+                                if is_first_turn:
+                                    turn1_stt_wait_until = time.time() + 3.0
                                 is_speaking = False
                                 is_first_turn = False
                                 turn_audio_buffer.clear()
@@ -1823,6 +1799,8 @@ async def _mic_streaming_loop(ws, call_id: str):
 
                         # Maximum pause window: If caller paused and stayed silent beyond patient grace period
                         if silence_elapsed > SMART_TURN_MAX_SILENCE and len(turn_audio_buffer) >= 4:
+                            if is_first_turn:
+                                turn1_stt_wait_until = time.time() + 3.0
                             is_speaking = False
                             is_first_turn = False
                             turn_audio_buffer.clear()
@@ -1833,6 +1811,8 @@ async def _mic_streaming_loop(ws, call_id: str):
                     else:
                         # Fallback standard VAD timeout if Smart Turn is unavailable
                         if silence_elapsed > VAD_SILENCE_TIMEOUT and len(turn_audio_buffer) >= 4:
+                            if is_first_turn:
+                                turn1_stt_wait_until = time.time() + 3.0
                             is_speaking = False
                             is_first_turn = False
                             turn_audio_buffer.clear()
