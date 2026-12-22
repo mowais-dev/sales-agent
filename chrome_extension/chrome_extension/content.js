@@ -40,6 +40,9 @@
   let deadStreak = 0;
   let offStreak = 0;
 
+  let onCallSyncedToAgent = false;
+  let lastOnCallAttemptAt = 0;
+
   const ON_CALL_STREAK_REQUIRED = 2;
   const DEAD_STREAK_REQUIRED = 2;
   const OFF_STREAK_REQUIRED = 16;
@@ -112,6 +115,7 @@
 
         if (onCallStreak >= ON_CALL_STREAK_REQUIRED && lastState !== "on_call") {
           lastState = "on_call";
+          onCallSyncedToAgent = false;
           callConnectedAt = Date.now();
           isDispoInProgress = false;
           pendingDispoCode = null;
@@ -120,6 +124,8 @@
           console.log("[Dynamic Solutions SMS] 🟢 [VICIdial] Verified Live Call (ON) -> Triggering AI Agent!");
           sendEvent("on_call");
           updateHudStatus();
+        } else if (lastState === "on_call" && !onCallSyncedToAgent && (Date.now() - lastOnCallAttemptAt) > 1500) {
+          sendEvent("on_call");
         }
         return;
       }
@@ -292,6 +298,11 @@
   }
 
   function sendEvent(status) {
+    if (status === "on_call") {
+      lastOnCallAttemptAt = Date.now();
+    } else if (status === "hangup") {
+      onCallSyncedToAgent = false;
+    }
     const leadData = (status === "on_call") ? extractLeadData() : {};
     agentFetchJson(LOCAL_AGENT_ENDPOINT, {
       method: "POST",
@@ -299,9 +310,17 @@
       body: JSON.stringify({ status: status, source: "vicidial_extension", lead_data: leadData })
     })
       .then(() => {
+        if (status === "on_call" && lastState === "on_call") {
+          onCallSyncedToAgent = true;
+          updateHudStatus();
+        }
         console.log(`[Dynamic Solutions SMS] ✅ Sent '${status}' to SarahAgent (127.0.0.1:8765).`);
       })
       .catch((err) => {
+        if (status === "on_call") {
+          onCallSyncedToAgent = false;
+          updateHudStatus();
+        }
         console.warn(`[Dynamic Solutions SMS] ⚠️ Failed sending '${status}' to SarahAgent:`, err);
       });
   }
@@ -901,14 +920,21 @@
     }
 
     if (lastState === "on_call") {
-      dot.style.background = "#10b981";
-      dot.style.boxShadow = "0 0 8px #10b981";
-      statusText.textContent = "🟢 ON CALL";
-      statusText.style.color = "#34d399";
+      if (onCallSyncedToAgent) {
+        dot.style.background = "#10b981";
+        dot.style.boxShadow = "0 0 8px #10b981";
+        statusText.textContent = "🟢 ON CALL (v1.2.3)";
+        statusText.style.color = "#34d399";
+      } else {
+        dot.style.background = "#f59e0b";
+        dot.style.boxShadow = "0 0 8px #f59e0b";
+        statusText.textContent = "⏳ SYNCING CALL (v1.2.3)";
+        statusText.style.color = "#fbbf24";
+      }
     } else {
       dot.style.background = "#94a3b8";
       dot.style.boxShadow = "none";
-      statusText.textContent = "⚪ IDLE / READY";
+      statusText.textContent = "⚪ IDLE / READY (v1.2.3)";
       statusText.style.color = "#94a3b8";
     }
   }
