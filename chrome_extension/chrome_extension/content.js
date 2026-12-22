@@ -28,6 +28,9 @@
 
   let lastState = "hangup";
   let isExecutingDispo = false;
+  let isDispoInProgress = false;
+  let lastHandledDispoCode = "NI";
+  let isPollingCommands = false;
   let lastHandledCmdId = null;
   let isExtensionActive = true;
   let pendingDispoCode = null;
@@ -258,13 +261,49 @@
     return lead;
   }
 
+  function agentFetchJson(url, options = {}) {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage) {
+      return new Promise((resolve, reject) => {
+        try {
+          chrome.runtime.sendMessage({ type: "agent_fetch", url, options }, (resp) => {
+            if (chrome.runtime.lastError) {
+              reject(new Error(chrome.runtime.lastError.message));
+              return;
+            }
+            if (!resp || !resp.ok) {
+              reject(new Error((resp && resp.error) || `HTTP ${(resp && resp.status) || 0}`));
+              return;
+            }
+            try {
+              resolve(resp.text ? JSON.parse(resp.text) : {});
+            } catch (e) {
+              resolve({});
+            }
+          });
+        } catch (err) {
+          reject(err);
+        }
+      });
+    }
+    return fetch(url, options).then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    });
+  }
+
   function sendEvent(status) {
     const leadData = (status === "on_call") ? extractLeadData() : {};
-    fetch(LOCAL_AGENT_ENDPOINT, {
+    agentFetchJson(LOCAL_AGENT_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: status, source: "vicidial_extension", lead_data: leadData })
-    }).catch(() => {});
+    })
+      .then(() => {
+        console.log(`[Dynamic Solutions SMS] ✅ Sent '${status}' to SarahAgent (127.0.0.1:8765).`);
+      })
+      .catch((err) => {
+        console.warn(`[Dynamic Solutions SMS] ⚠️ Failed sending '${status}' to SarahAgent:`, err);
+      });
   }
 
   // =========================================================================
@@ -356,9 +395,6 @@
       if (finishLink) doubleClickElement(finishLink);
     }
   }
-
-  let isDispoInProgress = false;
-  let lastHandledDispoCode = "NI";
 
   function dismissAlertBox() {
     const alertBox = document.getElementById("AlertBox");
@@ -661,13 +697,12 @@
         snapshot.frames_info.push(frameInfo);
       });
 
-      fetch(SNAPSHOT_ENDPOINT, {
+      agentFetchJson(SNAPSHOT_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snapshot)
       })
-      .then(res => res.json())
-      .then(data => {
+      .then(() => {
         showHudToast("✅ Snapshot Saved! (python_app/dialer_snapshot.html)", "#10b981");
       })
       .catch(() => {
@@ -857,10 +892,10 @@
   // 7. COMMAND BRIDGE FROM LOCAL PYTHON AGENT
   // =========================================================================
   function pollCommands() {
-    if (!isExtensionActive) return;
+    if (!isExtensionActive || isPollingCommands) return;
     if (window !== window.top) return; // CRITICAL: ONLY TOP DIALER WINDOW POLLS COMMANDS!
-    fetch(COMMAND_ENDPOINT, { method: "GET", cache: "no-store" })
-      .then(res => res.json())
+    isPollingCommands = true;
+    agentFetchJson(COMMAND_ENDPOINT, { method: "GET", cache: "no-store" })
       .then(cmd => {
         if (!cmd || cmd.action === "none") return;
         if (cmd.id && cmd.id === lastHandledCmdId) return;
@@ -870,7 +905,7 @@
 
         if (cmd.action === "transfer_call" || cmd.action === "transfer_closer" || (cmd.action === "hangup_and_dispo" && cmd.dispo === "XFER")) {
           executeTransferCloser();
-          fetch(ACK_ENDPOINT, {
+          agentFetchJson(ACK_ENDPOINT, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: cmd.action, dispo: "XFER", id: lastHandledCmdId })
@@ -878,28 +913,31 @@
         } else if (cmd.action === "hangup_and_dispo") {
           const dispo = (cmd.dispo || "NI").toUpperCase();
           handleHangupAndDispo(dispo);
-          fetch(ACK_ENDPOINT, {
+          agentFetchJson(ACK_ENDPOINT, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "hangup_and_dispo", dispo: dispo, id: lastHandledCmdId })
           }).catch(() => {});
         } else if (cmd.action === "hangup_only") {
           executeHangup();
-          fetch(ACK_ENDPOINT, {
+          agentFetchJson(ACK_ENDPOINT, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "hangup_only", id: lastHandledCmdId })
           }).catch(() => {});
         } else if (cmd.action === "dispo_only") {
           selectDisposition(cmd.dispo || "NI");
-          fetch(ACK_ENDPOINT, {
+          agentFetchJson(ACK_ENDPOINT, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "dispo_only", dispo: cmd.dispo || "NI", id: lastHandledCmdId })
           }).catch(() => {});
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        isPollingCommands = false;
+      });
   }
 
   setInterval(checkStatus, 75);

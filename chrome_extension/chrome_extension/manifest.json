@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Dynamic Solutions SMS (Sales Management System)",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Automatically triggers local AI sales agent when browser dialer switches to 'On Call' and stops on 'Hangup'. Includes live dialer DOM diagnostics.",
   "permissions": [
     "storage",
@@ -9,10 +9,15 @@
     "tabs"
   ],
   "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
     "<all_urls>",
     "*://*/*",
     "file:///*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
