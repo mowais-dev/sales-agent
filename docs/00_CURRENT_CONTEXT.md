@@ -1,6 +1,6 @@
 # 00 — Current Project Context & Live State
 
-> **Last Verified State:** December 21, 2026 (`v2.6` WASAPI Shared RDP audio fix built + auto-scaling `v2.5` pod verified live on `157.157.221.29:30743`; baseline `v2.4-checkpoint` preserved on Git)
+> **Last Verified State:** December 22, 2026 (`v2.6` WASAPI Shared RDP audio fix built + pod verified live on `81.27.69.179:31546` sharing RTX 4090 alongside `training_ea`; baseline `v2.4-checkpoint` preserved on Git)
 > **Primary Workspace Path:** `D:\laragon\www\sales_agent` *(Windows directory junction `C:\laragon\www\python_app (1)` ↔ `D:\laragon\www\sales_agent` active)*
 
 ---
@@ -8,19 +8,19 @@
 ## 1. Active Infrastructure & Coordinates
 
 ### Tier 2 — RunPod GPU Server
-- **SSH Target:** `ssh root@157.157.221.29 -p 30743 -i ~/.ssh/id_ed25519` *(Running & verified live with `v2.5` auto-scaling)*
-- **GPU:** NVIDIA GeForce RTX 4090 (`24,564 MiB` VRAM total; `21,741 MiB` used — `14,564 MiB` vLLM `0.65`, `3 × 1,210 MiB` F5-TTS workers on `8004/8006/8007`, `3,516 MiB` Call Instance Server with `2 × Whisper` workers)
-- **Port-443 RDP Bridge:** `cloudflared` tunnel forwarding `127.0.0.1:8005` (`https://missions-places-category-visual.trycloudflare.com` / `wss://.../ws_call`) for Database Mart RDP (`38.247.165.155:10029`) where outbound SSH high ports are blocked.
+- **SSH Target:** `ssh root@81.27.69.179 -p 31546 -i ~/.ssh/id_ed25519` *(Running & verified live sharing RTX 4090 safely alongside `training_ea`)*
+- **GPU:** NVIDIA GeForce RTX 4090 (`24,564 MiB` VRAM total; `20,678 MiB` used — `12,240 MiB` vLLM `0.51` / `4096` ctx, `1,210 MiB` F5-TTS on `8004`, `3,332 MiB` Call Instance Server with `1 × Whisper`, plus `3,882 MiB` reserved/used by untouched `training_ea`)
+- **Port-443 RDP Bridge:** `cloudflared` tunnel forwarding `127.0.0.1:8005` (`https://enable-variations-kong-wanna.trycloudflare.com` / `wss://enable-variations-kong-wanna.trycloudflare.com/ws_call`) for Windows RDP where outbound SSH high ports are blocked.
 - **Persistent Storage:** `/workspace` network volume (models, scripts, logs, 63 interjection `.wav` clips, `/workspace/tts_cache`)
-- **Fast Local Cache:** `/opt/hf_cache` NVMe cache for F5-TTS + Vocos (`HF_HUB_OFFLINE=1` to avoid network FUSE lock stalls)
+- **Fast Local Cache:** `/opt/qwen14b` & `/opt/hf_cache` NVMe cache for Qwen2.5-14B-AWQ + F5-TTS + Vocos (`HF_HOME=/opt/hf_cache` to avoid network FUSE lock stalls)
 
 | Port | Service | Script / Binary | Key Runtime Settings |
 | :--- | :--- | :--- | :--- |
-| **8000** | **vLLM LLM Engine** | `/workspace/venv_llm/bin/python3 -m vllm.entrypoints.openai.api_server` | Auto-scaled by `start_all_services.sh` (`Qwen2.5-14B-Instruct-AWQ`, `qwen-llm`, `--gpu-memory-utilization 0.65` on `24GB`, `0.48` on `48GB`, `0.45` on `80GB`, `0.85` GPU 0 on multi-GPU, `--max-model-len 8192`, `--enable-prefix-caching`, `--compilation-config '{"cudagraph_capture_sizes":[1,2,4,8]}'`) |
-| **8004, 8006, 8007…** | **F5-TTS Voice Cloner Pool** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py --port <p>` | Auto-scaled (`1` / `3` / `6` / `8`+ workers by GPU VRAM & count); offline `/opt/hf_cache`, calm pace `0.63` (`<=0.55` on `>=2` commas, `<=0.58` `<55` chars), `90ms` tail, `22ms` raised-cosine fade |
-| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (`WHISPER_NUM_WORKERS` auto-scaled, dedicated `ThreadPoolExecutor`), `63` RAM interjections, pre-lock RAM/disk PCM TTS cache (`/workspace/tts_cache`), async worker queue across `F5_TTS_URLS`, patient Q&A rules, full `[` hold & `\[[^\]]*\]` strip guard |
+| **8000** | **vLLM LLM Engine** | `/workspace/venv_llm/bin/python3 -m vllm.entrypoints.openai.api_server` | `Qwen2.5-14B-Instruct-AWQ` (`/opt/qwen14b`, `qwen-llm`, `--gpu-memory-utilization 0.51`, `--max-model-len 4096`, `--max-num-seqs 8`, `--enable-prefix-caching`, `--compilation-config '{"cudagraph_capture_sizes":[1,2,4,8]}'`) |
+| **8004** | **F5-TTS Voice Cloner** | `/workspace/venv_f5/bin/python3 /workspace/f5_server.py --port 8004` | Shared-GPU safe `1` worker; cached `/opt/hf_cache`, calm pace `0.63` (`<=0.55` on `>=2` commas, `<=0.58` `<55` chars), `90ms` tail, `22ms` raised-cosine fade |
+| **8005** | **Call Instance Engine** | `/workspace/venv_tts/bin/python3 /workspace/call_instance_server.py` | Faster-Whisper `large-v2` (`WHISPER_NUM_WORKERS=1`, dedicated `ThreadPoolExecutor`), `63` RAM interjections, pre-lock RAM/disk PCM TTS cache (`/workspace/tts_cache`), patient Q&A rules, full `[` hold & `\[[^\]]*\]` strip guard |
 
-> **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`157.157.221.29:30743`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Note that `/opt/hf_cache` and `/opt/venv_*` live in container storage (unlike `/workspace`), so if a brand-new container restarts on the `/workspace` volume, run `/workspace/setup_remote_venvs.sh` and `/workspace/start_all_services.sh` (which mirrors `/workspace/models/huggingface_cache/hub/*` into `/opt/hf_cache/hub/` and waits strictly up to `500s` for vLLM before starting F5-TTS and Call Instance Server).
+> **Important Note on Pod State:** Before running live calls after any pause, verify the RunPod pod (`81.27.69.179:31546`) is still running and ports `8000`, `8004`, and `8005` respond healthy. Do **not** touch `training_ea` (`train_multi_4090.py`) processes on this pod.
 
 ### Tier 1 — Laravel CMS
 - **Live URL:** `https://sales-agent.developers.ink`
@@ -31,9 +31,9 @@
   - **Telus & Koodo:** `720493` (Sarah), `842917` (Hina), `614207` (Warm Closer)
 
 ### Tier 3 — Windows Client & Latest Build
-- **Latest Release Build Target:** `v2.6` (`python_app/dist/SarahAgent_v2.6_RDP.zip` with `chrome_extension` + WASAPI Shared RDP config pre-bundled; `python_app/dist/` is gitignored)
-- **Pre-Configured for Client PCs:** [config.json](file:///C:/laragon/www/python_app%20(1)/python_app/config.json) (`157.157.221.29:30743`, `Bot #720491`) + `DELL` SSH key [id_ed25519](file:///C:/laragon/www/python_app%20(1)/python_app/id_ed25519) (`F576CB3C...`). Notice `id_ed25519` and `.env` are excluded from Git via `.gitignore`.
-  *(If you boot a new RunPod pod with a new IP/port, only update `ssh_host`/`ssh_port` in `config.json` beside `SarahAgent.exe`.)*
+- **Latest Release Build Target:** `v2.6` (`python_app/dist/SarahAgent_v2.6_RDP.zip` with `chrome_extension` + WASAPI Shared RDP config; `python_app/dist/` is gitignored)
+- **Pre-Configured for Client PCs:** [config.json](file:///C:/laragon/www/python_app%20(1)/python_app/config.json) (`81.27.69.179:31546`, `Bot #720491`) + `DELL` SSH key [id_ed25519](file:///C:/laragon/www/python_app%20(1)/python_app/id_ed25519) (`F576CB3C...`). Notice `id_ed25519` and `.env` are excluded from Git via `.gitignore`.
+  *(If you boot a new RunPod pod with a new IP/port, only update `ssh_host`/`ssh_port` or `runpod_ws_url` in `config.json` beside `SarahAgent.exe`.)*
 
 ---
 
