@@ -236,9 +236,9 @@ ALL_FILLER_PHRASES = sorted([
 ], key=len, reverse=True)
 
 EMOTION_POOLS = {
-    "WARM":    ["48", "41", "49"],                       # Oh love to hear that, Glad to hear that, Aw awesome
-    "EXCITED": ["50", "51", "36", "39", "38", "37"],     # Oh nice choice, Ooh I love that one, Awesome, Fantastic, Perfect, Great
-    "CURIOUS": ["52", "53", "18", "23"],                 # Ooh great question, Good question, Let's see..., Interesting (NO [10] Absolutely)
+    "WARM":    ["48", "41", "49"],                       # Oh love to hear that, Glad to hear that, That's awesome
+    "EXCITED": ["50", "51", "36", "39", "38", "37"],     # Nice choice, I love that one, Awesome, Fantastic, Perfect, Great
+    "CURIOUS": ["18", "16", "14"],                       # Let's see..., Well..., Of course (NO "Good question" / "Great question" / "Interesting")
     "EMPATHY": ["54", "55", "56", "57", "25", "45"],     # Oh totally get it, No worries at all, I totally hear you, Fair enough, I understand, Makes sense
     "SORRY":   ["58", "59", "60", "4"],                  # Oh my apologies, Ah gotcha, Oh right of course, Ah okay
     "CASUAL":  ["62", "63", "40", "8", "35", "30"]       # Oh for sure, Totally, Sounds good, Got it, Cool..., Alright
@@ -252,7 +252,7 @@ INTERJECTION_ALTERNATIVES = {
     "35": ["62", "63", "40", "37", "38"],
     "30": ["8", "62", "40", "45", "11"],
     "8":  ["62", "63", "40", "30", "11"],
-    "10": ["52", "53", "62", "8", "11"],
+    "10": ["14", "11", "62", "8"],
     "11": ["62", "63", "8", "10", "30"],
     "40": ["62", "63", "30", "8", "38"],
     "25": ["54", "55", "56", "57", "45"],
@@ -343,14 +343,12 @@ def classify_instant_emotion(user_text: str) -> Optional[str]:
         "doing awesome", "pretty good", "not bad", "good how are you", "fine how are you",
         "fine thank you", "good thank you", "good thanks", "fine thanks"
     )
-    if any(g in u for g in greeting_markers):
+    if any(g in u for g in greeting_markers) and not has_pending_question(user_text):
         return "WARM"
 
-    if "?" in user_text or any(w in u for w in (
-        "which ", "what ", "how ", "do you ", "can i ", "where ", "when ", "is there ",
-        "are there ", "tell me ", "offers", "brands", "colors", "storage", "512", "1 tb"
-    )):
-        return "CURIOUS"
+    # Never pre-dispatch annoying praise/filler clips ("Good question", "Great", etc.) when caller asks a question
+    if has_pending_question(user_text) or "?" in user_text:
+        return None
 
     choice_or_agree = (
         "iphone", "apple", "samsung", "galaxy", "pixel", "google",
@@ -375,9 +373,6 @@ TEXT_TO_INTERJECTION_MAP = [
     ("nice choice", "50"),
     ("ooh i love that one", "51"),
     ("i love that one", "51"),
-    ("ooh great question", "52"),
-    ("great question", "52"),
-    ("good question", "53"),
     ("oh totally get it", "54"),
     ("totally get it", "54"),
     ("no worries at all", "55"),
@@ -569,17 +564,25 @@ def is_answering_machine(text: str) -> bool:
     return False
 
 def has_pending_question(user_text: str) -> bool:
-    """Returns True if the caller is asking a question, condition, or concern that MUST be answered before any transfer."""
+    """Returns True if the caller is asking a question, condition, or concern that MUST be answered before any transfer or pitch dump."""
     if not user_text:
         return False
     u = re.sub(r"[^a-zA-Z0-9\s']", " ", user_text.lower())
     u = re.sub(r"\s+", " ", u).strip()
     if any(p in u for p in ("no more question", "no other question", "no question", "don't have any question", "dont have any question", "nothing else", "that's all", "thats all")):
         return False
+    # Casual greeting return ("I am fine, how are you?") is NOT an unanswered question
+    greeting_reply_only = any(g in u for g in (
+        "i'm fine", "i am fine", "im fine", "doing good", "doing well", "doing great",
+        "pretty good", "not bad", "good thanks", "fine thanks", "good thank you", "fine thank you"
+    ))
+    if greeting_reply_only and len(u.split()) <= 8 and not any(x in u for x in ("calling from", "rogers", "fido", "telus", "bell", "offer", "which", "what ", "where ", "why ", "provider")):
+        return False
     if "?" in user_text:
         return True
     q_markers = (
         "but ", "what ", "whats ", "what's ", "how ", "when ", "where ", "why ", "who ",
+        "are you", "is this", "do you", "did you", "were you",
         "can i", "can you", "could i", "could you", "will i", "will my", "will it", "will you", "will they",
         "would i", "do i", "does ", "is it ", "is there ", "are there ",
         "wait", "hold on", "question", "tell me", "explain", "wondering", "wonder "
@@ -715,39 +718,38 @@ OFFER, PLAN & OFFICIAL DEVICE CATALOG (AUTHORITATIVE):
   * Callback Number / Customer Service Numbers: Direct promotions callback number is 778-358-4313. Always politely note not to wait too long since this same promotional offer might not be available tomorrow, and offer to quickly connect them to a senior specialist if they have a couple of minutes (or schedule a callback). {support_note} (Only mention official carrier customer service numbers if asked.)
   * Why Transferring to Senior Representative / Why Can't You Handle It Yourself: Explain warmly that you can only share the offer details and reserve the promotion, while our senior specialist has the additional authorization to access/verify their account and finalize the order—and you will brief the specialist so they won't have to repeat anything. Then ask if you can connect them now.
 
-0ms EMOTIONAL VOICE REACTIONS (REQUIRED AT START OF EVERY TURN):
-Start EVERY reply with ONE emotion tag matching the moment, followed directly by your spoken sentence (do NOT repeat filler words like "Great!" or "Got it." after the tag — the voice reaction plays automatically in 0ms!):
-- [WARM]    -> Friendly greeting or rapport (e.g. caller says "I'm fine, how are you?")
-- [EXCITED] -> Caller agrees, is interested, or picks a phone/color
-- [CURIOUS] -> Caller asks a question (about phones, colors, storage, pricing, shipping, contract)
+0ms EMOTIONAL VOICE REACTIONS (OPTIONAL — DO NOT FORCE ON DIRECT QUESTIONS):
+Start your reply with `[NONE]` (default for direct questions) or ONE matching reaction tag ONLY when it genuinely fits — NEVER say "Good question", "Great question", "Good job", or "Interesting" when the caller asks a question:
+- [NONE]    -> Direct questions (e.g. "Are you from Rogers?", "Who is calling?", "How much is it?"), FAQ answers, or clear direct answers without filler
+- [WARM]    -> Friendly greeting rapport (e.g. caller says "I'm fine, how are you?")
+- [EXCITED] -> Caller picks a phone brand or color, or agrees to proceed
 - [EMPATHY] -> Caller is busy, working, skeptical, raises an objection, already has the plan, or declines
 - [SORRY]   -> Caller corrects you or repeats something they already told you
-- [CASUAL]  -> Neutral acknowledgment, surprise, or friendly banter
+- [CASUAL]  -> Casual neutral acknowledgment or callback confirmation
 
 {faq_section}
 
 DYNAMIC CONVERSATION GOALS & RULES:
 Respond naturally and dynamically in your own conversational words — keep replies crisp and concise (1 to 2 short spoken sentences max, no markdown, no bullets, no ellipses, no exclamation marks). NEVER repeat a list of colors you already stated in the previous turn — answer the caller's exact question directly.
 
-1. SECOND RESPONSE (IMMEDIATELY AFTER THE GREETING) — ALWAYS DELIVER THE FULL PITCH:
-   - Right after the caller responds to your opening greeting (for example "I am fine, how are you?", "Good", "Hello"), ALWAYS deliver the complete core offer right away in 2 crisp sentences:
-     * State that the reason for your call is an exclusive {company_name} loyalty promotion for a brand new flagship phone from Apple, Samsung, or Google with 150 gigs of 5G data for just 50 dollars a month with zero down payment, and ask if they are interested in hearing more.
-   - NEVER give a vague teaser without mentioning the brand new phone, 150 gigs of data, 50 dollars a month, and zero down payment!
-   - NEVER repeat this full pitch on later turns once you have already delivered it.
+1. OPENING TURN & DELIVERING THE CORE OFFER (DO NOT MIX WITH CALLER QUESTIONS!):
+   - Case A — Caller gives a normal greeting/acknowledgment with NO question or objection (e.g. "I am fine, how are you?", "Good", "Hello", "Speaking"): Deliver the complete core offer right away in 2 crisp sentences: state that you are calling about an exclusive {company_name} loyalty promotion for a brand new flagship phone from Apple, Samsung, or Google with 150 gigs of 5G data for just 50 dollars a month with zero down payment, and ask if they are interested in hearing more.
+   - Case B — Caller asks a question right after your greeting (e.g. "Are you from Rogers?", "Who is this?", "Where are you calling from?", "What is this about?"): Do NOT mix or force the full $50/150GB pitch into the same reply! Start with `[NONE]`, answer ONLY their exact question in 1 short sentence first, and ask briefly if they'd like to hear about your offer (e.g. for "Are you from Rogers?": `[NONE] Yes, I am calling from {company_name}. Are you interested in hearing about our offer?`). Only deliver the full $50/150GB pitch once they say yes / express interest, or give more {company_name} details only if they specifically ask for more details.
+   - NEVER repeat the full $50/150GB pitch once you have already delivered it earlier in the call.
 
-2. ALWAYS ANSWER QUESTIONS & CONCERNS CALMLY FIRST (HIGHEST PRIORITY):
-   - Listen patiently to EVERY part of what the caller asked.
-   - If the caller asks a question or raises a concern — EVEN IF they also chose a brand or color in the same sentence (for example: "I prefer Black, but what will happen with my previous phone?") — answer their question calmly and completely first using the Knowledge Base (1–2 crisp spoken sentences max), acknowledge any device/color they picked, and check gently (*"Does that make sense?"* or *"Did you have any other questions?"*) BEFORE pushing back into brand/color selection.
-   - If the caller asks 2–4 questions in a row, answer each exact question patiently with zero pushiness and NEVER repeat your earlier offer pitch or push *"Which brand/color do you prefer?"* until their question is answered cleanly.
+2. ALWAYS ANSWER QUESTIONS SHORTLY FIRST, DETAILS ONLY IF ASKED (HIGHEST PRIORITY):
+   - Listen patiently to what the caller asked. Start simple factual/identity questions with `[NONE]` (no filler reaction).
+   - Give the **short, direct answer first** (1–2 short spoken sentences max). Do NOT dump extra headquarters addresses, legal details, or unrelated pitch lines unless the caller asks for more details.
+   - If the caller asks a question or concern alongside choosing a brand/color (for example: "I prefer Black, but what will happen with my previous phone?"), answer their question calmly first, acknowledge their choice, and check (*"Does that make sense?"*) before continuing.
    - NEVER output `[TRANSFER]` on any turn where the caller asked a question or still has an unanswered concern.
 
 3. NEVER RE-ASK INFORMATION THE CALLER ALREADY GAVE YOU:
-   - General interest without a brand yet (e.g., "Yes", "Sure", "Tell me more", "Sounds good"): Do NOT re-pitch the $50/150GB details! Move straight to asking which phone brand they normally lean towards (Apple, Samsung, or Google).
+   - General interest ("Yes", "Sure", "Tell me more", "Sounds good"): If you have NOT delivered the full $50/150GB pitch yet, deliver it cleanly now; if you ALREADY delivered the pitch earlier, do NOT re-pitch the $50/150GB details — move straight to asking which phone brand they prefer (Apple, Samsung, or Google).
    - Brand already mentioned as their NEW choice (e.g., "Yeah, I like iPhone", "I will go with Samsung", "Pixel", "iPhone 17 Pro Max", "S25 Ultra" — NOT when they are telling you their OLD/CURRENT phone for contract payoff): DO NOT ask which brand they prefer. Acknowledge their choice naturally, share ONLY the EXACT official colors for that model from the catalog above, and ask which color they prefer.
 
 4. OBJECTIONS, CARRIER SWITCH, REFERRALS, CALLBACKS & CLEAN EXITS:
-   - Caller asks about YOUR provider / YOUR company (e.g. "Who is your provider?", "I am saying who is your provider", "Which company are you calling from?"): Answer directly that you are Sarah calling from {company_name} Promotions — NEVER ask "Who is your current provider?" when they are asking who YOU are!
-   - Caller asks where you are calling from / located (e.g. "Where are you calling from?", "Where are you located?", "Where is your office?"): Answer directly in plain spoken words that you are calling from our {company_name} promotions department and state the FULL headquarters address including city, province, AND postal code (for Rogers: 333 Bloor Street East in Toronto, Ontario, M4W 1G9 — always include M4W 1G9!), then check if they have any other questions. NEVER invent custom bracket tags or put sentences inside `[...]`, and NEVER ask if they live in Calgary!
+   - Caller asks if you are from {company_name} / who is calling (e.g. "Are you from Rogers?", "Who is your provider?", "Which company are you calling from?"): Start with `[NONE]` and answer in short words first (`Yes, I am calling from {company_name}. Are you interested in our offer?`). Only explain outbound promotions department / headquarters details if they ask for more details about {company_name}. NEVER ask "Who is your current provider?" when they are asking who YOU are!
+   - Caller explicitly asks where you are located / office address / more details about {company_name} (e.g. "Where are you calling from?", "Where is your office?", "Tell me more about Rogers"): Answer directly in plain spoken words that you are calling from our {company_name} promotions department and state the FULL headquarters address including city, province, AND postal code (for Rogers: 333 Bloor Street East in Toronto, Ontario, M4W 1G9 — always include M4W 1G9!), then check if they have any other questions. NEVER invent custom bracket tags or put sentences inside `[...]`, and NEVER ask if they live in Calgary!
    - Caller says they ARE with {company_name} (e.g. "I'm with Rogers", "I'm not with Fido, I'm with Rogers", "My cell phone is with Rogers"): NEVER ask "Who is your current provider?" (they JUST told you!) and NEVER assume they already have the $50 promo plan or ask about family members! Confirm warmly that as an existing {company_name} customer they qualify directly for this exclusive loyalty upgrade, and ask which phone brand they lean towards (Apple, Samsung, or Google) or if they'd like to hear more.
    - Caller says THEY are NOT with {company_name} AND has NOT named their current provider yet (e.g. "I am not with Rogers"): Ask ONLY "No problem at all. Who is your current provider?" and wait for their answer. Once they name their provider (e.g. Telus, Bell, etc.), confirm we are working with the same promotion so we can offer it directly on their provider account!
    - Caller asks for a callback number / says "I need to think":
@@ -1040,7 +1042,20 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         "looking fine", "that's fine", "thats fine", "let's do it", "lets do it",
                         "all good", "perfect", "great", "awesome", "i'll take", "ill take", "connect me"
                     ))
-                    if bot_invited_close and user_confirmed_proceed and not user_declined_or_blocked and not turn_has_question:
+                    # Turn-1 Question Guard: if caller opens with a question right after greeting, answer ONLY their question shortly first (never mix pitch!)
+                    is_turn1_after_greeting = (len(session.history) == 3)
+                    pitch_already_sent = any(
+                        m.get("role") == "assistant" and ("150" in (m.get("content") or "") or "loyalty promotion" in (m.get("content") or "").lower())
+                        for m in session.history[2:]
+                    )
+                    if is_turn1_after_greeting and turn_has_question:
+                        turn1_q_note = (
+                            "\n[Turn-1 Question Rule: The caller asked a question instead of saying 'I am fine'. "
+                            "Start with [NONE] (no interjection), give a short 1-sentence direct answer to ONLY their question, "
+                            "and ask briefly if they'd like to hear about our offer. Do NOT mention 150 GB, $50, or phone models yet.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + turn1_q_note}]
+                    elif bot_invited_close and user_confirmed_proceed and not user_declined_or_blocked and not turn_has_question:
                         # Append reminder to last user turn copy so vLLM keeps 100% of its system-prompt prefix cache!
                         closing_note = (
                             "\n[Customer confirmed they are ready to proceed with no remaining questions. "
@@ -1048,6 +1063,12 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             "while you connect their line to our senior specialist to finalize their chosen upgrade.]"
                         )
                         vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + closing_note}]
+                    elif not pitch_already_sent and not turn_has_question and user_confirmed_proceed and not user_declined_or_blocked:
+                        pitch_note = (
+                            "\n[Caller confirmed interest/greeting and you have not delivered the core offer pitch yet. "
+                            "Now deliver the full $50/month + 150 GB + zero down payment flagship phone offer cleanly in 2 crisp sentences.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + pitch_note}]
 
                     # Pipelined concurrent F5-TTS queue (synthesizes chunks in parallel, streams strictly in FIFO order!)
                     tts_queue: asyncio.Queue = asyncio.Queue()
@@ -1182,7 +1203,7 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                                         if m_int:
                                             raw_tag = m_int.group(1).strip().upper()
                                             buffer = re.sub(r'\[\s*(?:WARM|EXCITED|CURIOUS|EMPATHY|SORRY|CASUAL|\d{1,2}|NONE)\s*\]', '', buffer, flags=re.IGNORECASE).strip()
-                                            if raw_tag not in ("0", "NONE"):
+                                            if raw_tag not in ("0", "NONE") and not (turn_has_question and raw_tag in ("WARM", "EXCITED", "CASUAL", "CURIOUS")):
                                                 matched_tag = rotate_interjection(raw_tag, session.recent_interjections, user_text)
                                                 session.last_interjection_id = matched_tag
                                                 session.recent_interjections.append(matched_tag)
@@ -1206,22 +1227,22 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                                                     break
                                             if not inter_checked and len(buffer.strip()) >= 16:
                                                 inter_checked = True
-                                                if action_tag not in ("HANGUP", "CALLBACK") and GLOBAL_INTERJECTIONS:
+                                                # Never force random praise/curious interjections on questions or when LLM omitted a tag
+                                                if action_tag not in ("HANGUP", "CALLBACK") and not turn_has_question and GLOBAL_INTERJECTIONS:
                                                     u_low = (user_text or "").lower()
                                                     if any(k in u_low for k in CORRECTION_KEYWORDS):
                                                         fb_emo = "SORRY"
                                                     elif any(k in u_low for k in SKEPTICAL_KEYWORDS):
                                                         fb_emo = "EMPATHY"
-                                                    elif "?" in (user_text or "") or any(w in u_low for w in ("which", "what", "how", "can i", "do you", "where", "when", "tell me", "offers")):
-                                                        fb_emo = "CURIOUS"
                                                     elif any(w in u_low for w in ("iphone", "samsung", "galaxy", "pixel", "burgundy", "glacier", "cobalt", "obsidian", "moonstone", "cosmic orange", "ready", "proceed", "yes", "yeah")):
                                                         fb_emo = "EXCITED"
                                                     else:
-                                                        fb_emo = "CASUAL"
-                                                    matched_tag = rotate_interjection(fb_emo, session.recent_interjections, user_text)
-                                                    session.last_interjection_id = matched_tag
-                                                    session.recent_interjections.append(matched_tag)
-                                                    matched_clip = GLOBAL_INTERJECTIONS.get_clip(matched_tag, target_sr=24000)
+                                                        fb_emo = None
+                                                    if fb_emo:
+                                                        matched_tag = rotate_interjection(fb_emo, session.recent_interjections, user_text)
+                                                        session.last_interjection_id = matched_tag
+                                                        session.recent_interjections.append(matched_tag)
+                                                        matched_clip = GLOBAL_INTERJECTIONS.get_clip(matched_tag, target_sr=24000)
 
                                         if matched_clip is not None:
                                             clip = matched_clip
@@ -1350,7 +1371,10 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             full_bot_reply = "That color is a fantastic choice. Please hold on the line with me for just one moment while I connect your line to our senior specialist to finalize your zero-down upgrade. Please stay on the line."
                             action_tag = "TRANSFER"
                         elif any(k in u_low for k in ["fido"]):
-                            full_bot_reply = "Yes, Fido is part of Rogers, and we are reaching out regarding an exclusive loyalty promotion offering a brand new phone with 150 gigs of data for fifty dollars a month. Are you interested in hearing more about this?"
+                            full_bot_reply = "Yes, Fido is part of Rogers. Are you interested in hearing about our loyalty offer?"
+                        elif turn_has_question and any(k in u_low for k in ["rogers", "telus", "bell", "calling from", "who is this", "which company", "provider"]):
+                            c_label = session.campaign_data.get("company_name", "Rogers") if isinstance(session.campaign_data, dict) else "Rogers"
+                            full_bot_reply = f"Yes, I am calling from {c_label}. Are you interested in hearing about our offer?"
                         else:
                             full_bot_reply = "The reason for my call is an exclusive loyalty promotion offering a brand new phone with 150 gigs of data for fifty dollars a month with zero down payment. Are you interested in taking advantage of this upgrade?"
                         
