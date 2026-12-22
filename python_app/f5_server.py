@@ -41,12 +41,20 @@ class TTSRequest(BaseModel):
     nfe_step: Optional[int] = 8
     speed: Optional[float] = 0.63
 
+import re
+
+_DIGIT_WORD_RE = re.compile(r'\b(?:zero|one|two|three|four|five|six|seven|eight|nine)\b')
+
 def _compute_effective_speed(clean_text: str, requested_speed: float) -> float:
     """
-    Prevents F5-TTS from rushing through explanations, comma-heavy color/model lists, and short phrases.
+    Prevents F5-TTS from rushing through numbers/IDs, comma-heavy color/model lists, and short phrases.
     F5-TTS derives output duration from character length / speed, so calm Canadian pacing (~0.63 base)
-    keeps explanations clear and unhurried while lists breathe comfortably at <=0.55.
+    keeps explanations clear while dictated digits breathe at <=0.53 and lists at <=0.55.
     """
+    digit_words = len(_DIGIT_WORD_RE.findall(clean_text.lower()))
+    if digit_words >= 3:
+        # Spoken phone numbers, postal codes, and IDs need clear dictation pacing
+        return min(requested_speed, 0.53)
     comma_cnt = clean_text.count(",")
     if comma_cnt >= 2:
         # Color / device lists need extra breathing room for commas & multi-syllable names

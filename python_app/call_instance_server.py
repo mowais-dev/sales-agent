@@ -1270,6 +1270,9 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                                             # Keep city/province/postal code parts together cleanly ("333 Bloor Street East, Toronto, Ontario, M4W 1G9.")
                                             if re.match(r'^(?:Toronto|Ontario|Quebec|Verdun|Vancouver|British Columbia|M4W|H3E|V6B)\b', after_comma, re.IGNORECASE):
                                                 continue
+                                            # Never split right after a colon before a number/ID or mid-ID
+                                            if mc.group(1) == ':' and re.match(r'^[A-Z0-9#]', after_comma, re.IGNORECASE):
+                                                continue
                                             cand_before = (pending_prefix + " " + buffer[:mc.start()]).strip()
                                             if len(cand_before.split()) >= 6:
                                                 m_clause = mc
@@ -1402,32 +1405,101 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
         SESSIONS.pop(call_id, None)
         print(f"🧹 [Session Purged from RAM] ID: {call_id}", flush=True)
 
+_DIGIT_WORDS = {
+    '0': 'zero', '1': 'one', '2': 'two', '3': 'three', '4': 'four',
+    '5': 'five', '6': 'six', '7': 'seven', '8': 'eight', '9': 'nine',
+}
+
+def _spell_digits(digits: str) -> str:
+    return ' '.join(_DIGIT_WORDS[d] for d in digits if d in _DIGIT_WORDS)
+
+def _group_spoken_digits(digits: str) -> str:
+    """Groups long digit strings into natural 2-3 digit spoken bursts separated by commas."""
+    n = len(digits)
+    if n <= 3:
+        return _spell_digits(digits)
+    if n == 4:
+        return f"{_spell_digits(digits[:2])}, {_spell_digits(digits[2:])}"
+    if n == 5:
+        return f"{_spell_digits(digits[:2])}, {_spell_digits(digits[2:])}"
+    if n == 6:
+        return f"{_spell_digits(digits[:3])}, {_spell_digits(digits[3:])}"
+    return ', '.join(_spell_digits(digits[i:i + 3]) for i in range(0, n, 3))
+
+def _spell_alnum_code(code: str) -> str:
+    """Expands alphanumeric IDs/codes cleanly (e.g. 'RG-4829' -> 'R G, four eight, two nine')."""
+    runs = re.findall(r'[A-Za-z]+|\d+', code)
+    parts = []
+    for r in runs:
+        if r.isdigit():
+            parts.append(_group_spoken_digits(r))
+        else:
+            parts.append(' '.join(r.upper()))
+    return ', '.join(parts)
+
 def clean_speech_text(text: str) -> str:
-    """Removes all markdown syntax, bullet points, headers, and brackets for smooth natural TTS speech."""
+    """Normalizes markdown, punctuation, phone numbers, and IDs for unhurried natural F5-TTS dictation."""
     t = text
     # Remove markdown bold/italics: **text**, *text*, __text__, _text_
     t = re.sub(r'[*_]{1,3}', '', t)
-    # Remove markdown headers: #, ##, ###
-    t = re.sub(r'#+\s*', '', t)
+    # Remove markdown headers at line start only (keep inline '#720491' for ID rule)
+    t = re.sub(r'^\s*#+\s*', '', t, flags=re.MULTILINE)
     # Remove leading markdown bullet points like "- Apple" or "* Apple" or "1. Apple"
     t = re.sub(r'^\s*[-*•]\s+', '', t, flags=re.MULTILINE)
     t = re.sub(r'^\s*\d+\.\s+', '', t, flags=re.MULTILINE)
-    # Replace exclamation marks with periods
+    # Replace exclamation marks with periods, and colons/semicolons/dashes with smooth comma pauses
     t = t.replace('!', '.')
-    # Replace multiple hyphens/dashes with a single comma
+    t = re.sub(r'\s*:\s*', ', ', t)
     t = re.sub(r'\s+[-–—]+\s+', ', ', t)
     # Pronounce Canadian postal codes & province cleanly in F5-TTS (prevents slurring "M4W1G9")
-    t = re.sub(r'\bToronto,\s*ON\b', 'Toronto, Ontario', t, flags=re.IGNORECASE)
-    t = re.sub(r'\bM4W\s*1G9\b', 'M four W, one G nine', t, flags=re.IGNORECASE)
-    t = re.sub(r'\bH3E\s*3B3\b', 'H three E, three B three', t, flags=re.IGNORECASE)
-    t = re.sub(r'\bV6B\s*0M3\b', 'V six B, zero M three', t, flags=re.IGNORECASE)
-    # Pronounce North American phone numbers cleanly digit-by-digit for F5-TTS
-    t = re.sub(r'\b1-(\d{3})-(\d{3})-(\d{4})\b', lambda m: f"1, {' '.join(m.group(1))}, {' '.join(m.group(2))}, {' '.join(m.group(3))}", t)
-    t = re.sub(r'\b(\d{3})-(\d{3})-(\d{4})\b', lambda m: f"{' '.join(m.group(1))}, {' '.join(m.group(2))}, {' '.join(m.group(3))}", t)
-    t = re.sub(r'\b7783584313\b', '7 7 8, 3 5 8, 4 3 1 3', t)
+    t = re.sub(r'\bToronto,\s*ON\b', 'Toronto, Ontario,', t, flags=re.IGNORECASE)
+    t = re.sub(
+        r'\b([A-Za-z])(\d)([A-Za-z])[-\s]*(\d)([A-Za-z])(\d)\b',
+        lambda m: f"{m.group(1).upper()} {_DIGIT_WORDS[m.group(2)]} {m.group(3).upper()}, {_DIGIT_WORDS[m.group(4)]} {m.group(5).upper()} {_DIGIT_WORDS[m.group(6)]}",
+        t,
+    )
+    # Pronounce North American phone numbers cleanly with full English digit words & group pauses
+    t = re.sub(
+        r'\b1[-.\s]*\(?(\d{3})\)?[-.\s]*(\d{3})[-.\s]*(\d{4})\b',
+        lambda m: f"one, {_spell_digits(m.group(1))}, {_spell_digits(m.group(2))}, {_spell_digits(m.group(3))}",
+        t,
+    )
+    t = re.sub(
+        r'(?<!\d)\(?(\d{3})\)?[-.\s](\d{3})[-.\s](\d{4})\b',
+        lambda m: f"{_spell_digits(m.group(1))}, {_spell_digits(m.group(2))}, {_spell_digits(m.group(3))}",
+        t,
+    )
+    t = re.sub(
+        r'\b(\d{3})(\d{3})(\d{4})\b',
+        lambda m: f"{_spell_digits(m.group(1))}, {_spell_digits(m.group(2))}, {_spell_digits(m.group(3))}",
+        t,
+    )
+    # Pronounce labeled IDs, reference codes, PINs, extensions, and confirmation/account numbers cleanly
+    t = re.sub(
+        r'\b(agent\s+id|employee\s+id|callback\s+id|confirmation(?:\s+(?:number|code|id))?|reference(?:\s+(?:number|code|id))?|account(?:\s+(?:number|id))?|order(?:\s+(?:number|id))?|ticket(?:\s+(?:number|id))?|case(?:\s+(?:number|id))?|id|ref|pin|ext|extension|code)\b(\s+(?:is|number|no\.?))?(?:[\s,:#-]+)([A-Za-z0-9][A-Za-z0-9-]{1,15})\b',
+        lambda m: f"{m.group(1)}{m.group(2) or ''}, {_spell_alnum_code(m.group(3))}" if any(c.isdigit() for c in m.group(3)) else m.group(0),
+        t,
+        flags=re.IGNORECASE,
+    )
+    # Expand standalone hyphenated or 3+ digit alphanumeric codes (e.g. 'RG-4829', 'A4920')
+    t = re.sub(
+        r'\b([A-Za-z]{1,4})-(\d{2,8})\b|\b([A-Za-z]{1,3})(\d{3,8})\b',
+        lambda m: _spell_alnum_code(m.group(0)),
+        t,
+    )
+    # Expand standalone 4+ digit numbers (e.g. bare '720491' or '8765'), keeping prices, data sizes, and years intact
+    t = re.sub(
+        r'(?<!\$)\b(\d{4,9})\b(?!\s*(?:GB|MB|TB|Gigs?|gigabytes?|Mbps|Kbps|MHz|GHz|Hz|months?|years?|days?|dollars?)\b)',
+        lambda m: m.group(0) if (len(m.group(1)) == 4 and m.group(1).startswith(('19', '20'))) else _group_spoken_digits(m.group(1)),
+        t,
+        flags=re.IGNORECASE,
+    )
+    # Strip any remaining inline '#' markers cleanly
+    t = re.sub(r'#(?=\w)', '', t)
     # Fix missing spaces before digits (e.g. 'with150' -> 'with 150', 'of5G' -> 'of 5G') while keeping 'S26'/'S25' intact
     t = re.sub(r'([a-z]{2,})(\d)', r'\1 \2', t)
-    # Collapse multiple spaces or newlines into single spaces
+    # Collapse repeated commas and whitespace into clean pauses
+    t = re.sub(r',\s*,+', ',', t)
     t = re.sub(r'\s+', ' ', t).strip()
     return t
 
