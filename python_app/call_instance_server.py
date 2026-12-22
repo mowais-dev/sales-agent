@@ -187,6 +187,213 @@ def get_f5_client() -> httpx.AsyncClient:
         )
     return _F5_HTTP_CLIENT
 
+
+_MOBILE_PATTERNS = [
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:18|eighteen)\s*pro\s*max\b", re.I), "Apple iPhone 18 Pro Max"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:18|eighteen)\s*pro\b", re.I), "Apple iPhone 18 Pro"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:17|seventeen)\s*pro\s*max\b", re.I), "Apple iPhone 17 Pro Max"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:17|seventeen)\s*pro\b", re.I), "Apple iPhone 17 Pro"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:16|sixteen)\s*pro\s*max\b", re.I), "Apple iPhone 16 Pro Max"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:16|sixteen)\s*pro\b", re.I), "Apple iPhone 16 Pro"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:18|eighteen)\b", re.I), "Apple iPhone 18"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:17|seventeen)\b", re.I), "Apple iPhone 17"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:16|sixteen)\b", re.I), "Apple iPhone 16"),
+    (re.compile(r"\b(?:18|eighteen)\s*pro\s*max\b", re.I), "Apple iPhone 18 Pro Max"),
+    (re.compile(r"\b(?:18|eighteen)\s*pro\b", re.I), "Apple iPhone 18 Pro"),
+    (re.compile(r"\b(?:17|seventeen)\s*pro\s*max\b", re.I), "Apple iPhone 17 Pro Max"),
+    (re.compile(r"\b(?:17|seventeen)\s*pro\b", re.I), "Apple iPhone 17 Pro"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*26\s*ultra\b", re.I), "Samsung Galaxy S26 Ultra"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*25\s*ultra\b", re.I), "Samsung Galaxy S25 Ultra"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*24\s*ultra\b", re.I), "Samsung Galaxy S24 Ultra"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*26\s*(?:\+|plus)?\b", re.I), "Samsung Galaxy S26"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*25\s*(?:\+|plus)?\b", re.I), "Samsung Galaxy S25"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*24\s*(?:\+|plus)?\b", re.I), "Samsung Galaxy S24"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:11|eleven)\s*pro\s*xl\b", re.I), "Google Pixel 11 Pro XL"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:10|ten)\s*pro\s*xl\b", re.I), "Google Pixel 10 Pro XL"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:11|eleven)\s*pro\b", re.I), "Google Pixel 11 Pro"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:10|ten)\s*pro\b", re.I), "Google Pixel 10 Pro"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:11|eleven)\b", re.I), "Google Pixel 11"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:10|ten)\b", re.I), "Google Pixel 10"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:9|nine)\s*pro\b", re.I), "Google Pixel 9 Pro"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:9|nine)\b", re.I), "Google Pixel 9"),
+]
+
+_MOBILE_BRAND_FALLBACKS = [
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\b|\bapple\b", re.I), "Apple iPhone"),
+    (re.compile(r"\bsamsung(?:\s+galaxy)?\b|\bgalaxy\b", re.I), "Samsung Galaxy"),
+    (re.compile(r"\b(?:google\s+)?pixel\b|\bgoogle\b", re.I), "Google Pixel"),
+]
+
+_COLOR_PATTERNS = [
+    (re.compile(r"\btitanium\s+silver\s+blue\b", re.I), "Titanium Silver Blue"),
+    (re.compile(r"\btitanium\s+white\s+silver\b", re.I), "Titanium White Silver"),
+    (re.compile(r"\btitanium\s+gray\b|\btitanium\s+grey\b", re.I), "Titanium Gray"),
+    (re.compile(r"\btitanium\s+black\b", re.I), "Titanium Black"),
+    (re.compile(r"\bdesert\s+titanium\b", re.I), "Desert Titanium"),
+    (re.compile(r"\bnatural\s+titanium\b", re.I), "Natural Titanium"),
+    (re.compile(r"\bcosmic\s+orange\b", re.I), "Cosmic Orange"),
+    (re.compile(r"\bdeep\s+blue\b", re.I), "Deep Blue"),
+    (re.compile(r"\bcobalt\s+violet\b", re.I), "Cobalt Violet"),
+    (re.compile(r"\bsky\s+blue\b", re.I), "Sky Blue"),
+    (re.compile(r"\bburgundy\b", re.I), "Burgundy"),
+    (re.compile(r"\bglacier\b", re.I), "Glacier"),
+    (re.compile(r"\bsilver\b", re.I), "Silver"),
+    (re.compile(r"\bblack\b", re.I), "Black"),
+    (re.compile(r"\bwhite\b", re.I), "White"),
+    (re.compile(r"\bobsidian\b", re.I), "Obsidian"),
+    (re.compile(r"\bcanyon\b", re.I), "Canyon"),
+    (re.compile(r"\bolive\b", re.I), "Olive"),
+    (re.compile(r"\bfog\b", re.I), "Fog"),
+    (re.compile(r"\bmoonstone\b", re.I), "Moonstone"),
+    (re.compile(r"\bjade\b", re.I), "Jade"),
+    (re.compile(r"\bporcelain\b", re.I), "Porcelain"),
+    (re.compile(r"\bblue\b", re.I), "Blue"),
+    (re.compile(r"\bviolet\b", re.I), "Violet"),
+    (re.compile(r"\borange\b", re.I), "Orange"),
+    (re.compile(r"\bred\b", re.I), "Red"),
+    (re.compile(r"\bgreen\b", re.I), "Green"),
+    (re.compile(r"\bpurple\b", re.I), "Purple"),
+    (re.compile(r"\bpink\b", re.I), "Pink"),
+    (re.compile(r"\bgold\b", re.I), "Gold"),
+    (re.compile(r"\bgr[ae]y\b", re.I), "Gray"),
+    (re.compile(r"\bhazel\b", re.I), "Hazel"),
+]
+
+_CARRIER_PATTERNS = [
+    (re.compile(r"\bvirgin\s*(?:plus|mobile)?\b", re.I), "Virgin Plus"),
+    (re.compile(r"\bpublic\s+mobile\b", re.I), "Public Mobile"),
+    (re.compile(r"\blucky\s+mobile\b|\blucky\b", re.I), "Lucky Mobile"),
+    (re.compile(r"\bfreedom(?:\s+mobile)?\b", re.I), "Freedom Mobile"),
+    (re.compile(r"\bpetro[- ]?canada\b", re.I), "Petro-Canada Mobility"),
+    (re.compile(r"\bpc\s+mobile\b", re.I), "PC Mobile"),
+    (re.compile(r"\brogers\b", re.I), "Rogers"),
+    (re.compile(r"\bfido\b", re.I), "Fido"),
+    (re.compile(r"\btelus\b", re.I), "Telus"),
+    (re.compile(r"\bkoodo\b", re.I), "Koodo"),
+    (re.compile(r"\bbell\b", re.I), "Bell"),
+    (re.compile(r"\bchatr\b", re.I), "Chatr"),
+    (re.compile(r"\bsasktel\b", re.I), "SaskTel"),
+    (re.compile(r"\bvideotron\b", re.I), "Videotron"),
+    (re.compile(r"\bfizz\b", re.I), "Fizz"),
+    (re.compile(r"\bshaw\b", re.I), "Shaw"),
+    (re.compile(r"\beastlink\b", re.I), "Eastlink"),
+]
+
+_CALLER_ID_QUESTION_RE = re.compile(
+    r"\b(?:calling\s+from|who\s+is\s+this|are\s+you\s+(?:with|from)|is\s+this|this\s+is)\b",
+    re.I,
+)
+
+
+def extract_customer_transfer_details(transcripts: list) -> dict:
+    """Extract customer-stated Mobile, Color, GB, and Carrier values only when explicitly given."""
+    details = {}
+    specific_mobile_found = False
+    prev_bot_lower = ""
+
+    for entry in transcripts or []:
+        if not isinstance(entry, dict):
+            continue
+        speaker = entry.get("speaker")
+        text = (entry.get("text") or "").strip()
+        if not text:
+            continue
+        if speaker == "bot":
+            prev_bot_lower = text.lower()
+            continue
+        if speaker != "user":
+            continue
+
+        # 1. Mobile (specific model overrides brand-only fallback)
+        matched_specific = False
+        for pat, label in _MOBILE_PATTERNS:
+            if pat.search(text):
+                details["Mobile"] = label
+                specific_mobile_found = True
+                matched_specific = True
+                break
+        if not matched_specific and not specific_mobile_found:
+            for pat, label in _MOBILE_BRAND_FALLBACKS:
+                if pat.search(text):
+                    details["Mobile"] = label
+                    break
+
+        # 2. Color (exclude negations like "not black")
+        for pat, label in _COLOR_PATTERNS:
+            m = pat.search(text)
+            if m:
+                prefix = text[max(0, m.start() - 12):m.start()].lower()
+                if re.search(r"\b(?:not|no|don't want|except)\s+$", prefix):
+                    continue
+                details["Color"] = label
+                break
+
+        # 3. GB / Storage (only when customer states GB/TB or answers storage prompt)
+        bot_asked_storage = any(
+            k in prev_bot_lower for k in ("storage", "256", "512", "1 tb", "1tb", "terabyte", "gb", "gig")
+        )
+        tb_match = re.search(r"\b([12])\s*(?:tb|terabytes?)\b|\b(one|two)\s+terabytes?\b", text, re.I)
+        gb_explicit = re.search(
+            r"(?<!\$)\b(64|100|128|150|200|256|300|512|1024)\s*(?:gb|gigs?|gigabytes?)\b",
+            text,
+            re.I,
+        )
+        gb_words = None
+        if bot_asked_storage or any(w in text.lower() for w in ("storage", "memory", "gb", "gig", "tb", "terabyte")):
+            if re.search(r"\btwo\s+(?:hundred\s+(?:and\s+)?)?fifty[- ]?six\b", text, re.I):
+                gb_words = "256 GB"
+            elif re.search(r"\bfive\s+(?:hundred\s+(?:and\s+)?)?twelve\b", text, re.I):
+                gb_words = "512 GB"
+            elif re.search(r"\bone\s+twenty[- ]?eight\b", text, re.I):
+                gb_words = "128 GB"
+
+        if tb_match:
+            raw_num = (tb_match.group(1) or tb_match.group(2) or "1").lower()
+            tb_num = {"one": "1", "two": "2"}.get(raw_num, raw_num)
+            details["GB"] = f"{tb_num} TB"
+        elif gb_explicit:
+            details["GB"] = f"{gb_explicit.group(1)} GB"
+        elif gb_words:
+            details["GB"] = gb_words
+        elif bot_asked_storage:
+            bare_gb = re.search(r"(?<![\d\$-])\b(128|256|512)\b(?![\d-])", text)
+            if bare_gb:
+                details["GB"] = f"{bare_gb.group(1)} GB"
+
+        # 4. Carrier (guard against caller-ID questions like "Are you calling from Rogers?")
+        bot_asked_carrier = any(
+            k in prev_bot_lower for k in ("carrier", "provider", "who are you with", "currently with", "network")
+        )
+        is_caller_id_question = "?" in text and bool(_CALLER_ID_QUESTION_RE.search(text))
+        for pat, label in _CARRIER_PATTERNS:
+            if not label:
+                continue
+            if pat.search(text):
+                if is_caller_id_question and label == "Rogers" and not bot_asked_carrier:
+                    continue
+                if (
+                    label == "Rogers"
+                    and _CALLER_ID_QUESTION_RE.search(text)
+                    and not re.search(r"\b(?:i'm|i am|im|currently|already|stay|with)\s+rogers\b", text, re.I)
+                    and not bot_asked_carrier
+                ):
+                    continue
+                details["Carrier"] = label
+                break
+
+    return details
+
+
+def format_transfer_comment(details: dict) -> str:
+    """Format extracted customer details into a concise VICIdial comment string."""
+    parts = []
+    for key in ("Mobile", "Color", "GB", "Carrier"):
+        val = (details.get(key) or "").strip() if isinstance(details, dict) else ""
+        if val:
+            parts.append(f"{key}: {val}")
+    return " | ".join(parts)
+
+
 TELECOM_INITIAL_PROMPT = (
     "Live phone call with Rogers, Rogers Communications, Fido, Telus, Koodo, Bell, and Virgin Plus promotions. "
     "New cell phone or cell device offered: Apple iPhone 18 Pro, iPhone 18 Pro Max, iPhone 17 Pro, iPhone 17 Pro Max, "
@@ -1413,12 +1620,18 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                     session.history.append({"role": "assistant", "content": full_bot_reply})
                     session.transcripts.append({"speaker": "bot", "text": full_bot_reply, "time": time.time()})
 
+                    # Extract any Mobile / Color / GB / Carrier values spoken by the customer
+                    customer_details = extract_customer_transfer_details(session.transcripts)
+                    transfer_comment = format_transfer_comment(customer_details)
+
                     # Send turn_complete ONLY AFTER all audio has been synthesized and sent down the pipe!
                     await websocket.send_json({
                         "type": "turn_complete",
                         "full_reply": full_bot_reply,
                         "action_tag": action_tag,
-                        "turn": session.active_turn
+                        "turn": session.active_turn,
+                        "customer_details": customer_details,
+                        "comment": transfer_comment,
                     })
 
     except WebSocketDisconnect:

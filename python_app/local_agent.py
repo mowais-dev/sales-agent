@@ -811,6 +811,8 @@ def reset_call_state():
     MONITOR_CALLER_BUF.reset()
     LAST_MOUTH_SAMPLE[0] = 0.0
     SPEAKER_ENERGY[0] = 0.0
+    GLOBAL_STATE["last_transfer_comment"] = ""
+    GLOBAL_STATE["call_transcript_start_idx"] = len(GLOBAL_STATE.get("transcripts", []))
 
 # ---------------------------------------------------------------------------
 # MUTE / UNMUTE OPERATOR MONITOR
@@ -834,17 +836,211 @@ def toggle_monitor_mute():
 # ---------------------------------------------------------------------------
 # DIALER COMMAND QUEUE (100% VICIDIAL PARITY)
 # ---------------------------------------------------------------------------
-def queue_command(action: str, dispo: str = "NI", closer: str = "Danny"):
+_LOCAL_MOBILE_PATTERNS = [
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:18|eighteen)\s*pro\s*max\b", re.I), "Apple iPhone 18 Pro Max"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:18|eighteen)\s*pro\b", re.I), "Apple iPhone 18 Pro"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:17|seventeen)\s*pro\s*max\b", re.I), "Apple iPhone 17 Pro Max"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:17|seventeen)\s*pro\b", re.I), "Apple iPhone 17 Pro"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:16|sixteen)\s*pro\s*max\b", re.I), "Apple iPhone 16 Pro Max"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:16|sixteen)\s*pro\b", re.I), "Apple iPhone 16 Pro"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:18|eighteen)\b", re.I), "Apple iPhone 18"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:17|seventeen)\b", re.I), "Apple iPhone 17"),
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\s*(?:16|sixteen)\b", re.I), "Apple iPhone 16"),
+    (re.compile(r"\b(?:18|eighteen)\s*pro\s*max\b", re.I), "Apple iPhone 18 Pro Max"),
+    (re.compile(r"\b(?:18|eighteen)\s*pro\b", re.I), "Apple iPhone 18 Pro"),
+    (re.compile(r"\b(?:17|seventeen)\s*pro\s*max\b", re.I), "Apple iPhone 17 Pro Max"),
+    (re.compile(r"\b(?:17|seventeen)\s*pro\b", re.I), "Apple iPhone 17 Pro"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*26\s*ultra\b", re.I), "Samsung Galaxy S26 Ultra"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*25\s*ultra\b", re.I), "Samsung Galaxy S25 Ultra"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*24\s*ultra\b", re.I), "Samsung Galaxy S24 Ultra"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*26\s*(?:\+|plus)?\b", re.I), "Samsung Galaxy S26"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*25\s*(?:\+|plus)?\b", re.I), "Samsung Galaxy S25"),
+    (re.compile(r"\b(?:samsung\s+)?(?:galaxy\s+)?s\s*[- ]?\s*24\s*(?:\+|plus)?\b", re.I), "Samsung Galaxy S24"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:11|eleven)\s*pro\s*xl\b", re.I), "Google Pixel 11 Pro XL"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:10|ten)\s*pro\s*xl\b", re.I), "Google Pixel 10 Pro XL"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:11|eleven)\s*pro\b", re.I), "Google Pixel 11 Pro"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:10|ten)\s*pro\b", re.I), "Google Pixel 10 Pro"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:11|eleven)\b", re.I), "Google Pixel 11"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:10|ten)\b", re.I), "Google Pixel 10"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:9|nine)\s*pro\b", re.I), "Google Pixel 9 Pro"),
+    (re.compile(r"\b(?:google\s+)?pixel\s*(?:9|nine)\b", re.I), "Google Pixel 9"),
+]
+_LOCAL_MOBILE_BRAND_FALLBACKS = [
+    (re.compile(r"\b(?:apple\s+)?i\s*[- ]?\s*phone\b|\bapple\b", re.I), "Apple iPhone"),
+    (re.compile(r"\bsamsung(?:\s+galaxy)?\b|\bgalaxy\b", re.I), "Samsung Galaxy"),
+    (re.compile(r"\b(?:google\s+)?pixel\b|\bgoogle\b", re.I), "Google Pixel"),
+]
+_LOCAL_COLOR_PATTERNS = [
+    (re.compile(r"\btitanium\s+silver\s+blue\b", re.I), "Titanium Silver Blue"),
+    (re.compile(r"\btitanium\s+white\s+silver\b", re.I), "Titanium White Silver"),
+    (re.compile(r"\btitanium\s+gray\b|\btitanium\s+grey\b", re.I), "Titanium Gray"),
+    (re.compile(r"\btitanium\s+black\b", re.I), "Titanium Black"),
+    (re.compile(r"\bdesert\s+titanium\b", re.I), "Desert Titanium"),
+    (re.compile(r"\bnatural\s+titanium\b", re.I), "Natural Titanium"),
+    (re.compile(r"\bcosmic\s+orange\b", re.I), "Cosmic Orange"),
+    (re.compile(r"\bdeep\s+blue\b", re.I), "Deep Blue"),
+    (re.compile(r"\bcobalt\s+violet\b", re.I), "Cobalt Violet"),
+    (re.compile(r"\bsky\s+blue\b", re.I), "Sky Blue"),
+    (re.compile(r"\bburgundy\b", re.I), "Burgundy"),
+    (re.compile(r"\bglacier\b", re.I), "Glacier"),
+    (re.compile(r"\bsilver\b", re.I), "Silver"),
+    (re.compile(r"\bblack\b", re.I), "Black"),
+    (re.compile(r"\bwhite\b", re.I), "White"),
+    (re.compile(r"\bobsidian\b", re.I), "Obsidian"),
+    (re.compile(r"\bcanyon\b", re.I), "Canyon"),
+    (re.compile(r"\bolive\b", re.I), "Olive"),
+    (re.compile(r"\bfog\b", re.I), "Fog"),
+    (re.compile(r"\bmoonstone\b", re.I), "Moonstone"),
+    (re.compile(r"\bjade\b", re.I), "Jade"),
+    (re.compile(r"\bporcelain\b", re.I), "Porcelain"),
+    (re.compile(r"\bblue\b", re.I), "Blue"),
+    (re.compile(r"\bviolet\b", re.I), "Violet"),
+    (re.compile(r"\borange\b", re.I), "Orange"),
+    (re.compile(r"\bred\b", re.I), "Red"),
+    (re.compile(r"\bgreen\b", re.I), "Green"),
+    (re.compile(r"\bpurple\b", re.I), "Purple"),
+    (re.compile(r"\bpink\b", re.I), "Pink"),
+    (re.compile(r"\bgold\b", re.I), "Gold"),
+    (re.compile(r"\bgr[ae]y\b", re.I), "Gray"),
+    (re.compile(r"\bhazel\b", re.I), "Hazel"),
+]
+_LOCAL_CARRIER_PATTERNS = [
+    (re.compile(r"\bvirgin\s*(?:plus|mobile)?\b", re.I), "Virgin Plus"),
+    (re.compile(r"\bpublic\s+mobile\b", re.I), "Public Mobile"),
+    (re.compile(r"\blucky\s+mobile\b|\blucky\b", re.I), "Lucky Mobile"),
+    (re.compile(r"\bfreedom(?:\s+mobile)?\b", re.I), "Freedom Mobile"),
+    (re.compile(r"\bpetro[- ]?canada\b", re.I), "Petro-Canada Mobility"),
+    (re.compile(r"\bpc\s+mobile\b", re.I), "PC Mobile"),
+    (re.compile(r"\brogers\b", re.I), "Rogers"),
+    (re.compile(r"\bfido\b", re.I), "Fido"),
+    (re.compile(r"\btelus\b", re.I), "Telus"),
+    (re.compile(r"\bkoodo\b", re.I), "Koodo"),
+    (re.compile(r"\bbell\b", re.I), "Bell"),
+    (re.compile(r"\bchatr\b", re.I), "Chatr"),
+    (re.compile(r"\bsasktel\b", re.I), "SaskTel"),
+    (re.compile(r"\bvideotron\b", re.I), "Videotron"),
+    (re.compile(r"\bfizz\b", re.I), "Fizz"),
+    (re.compile(r"\bshaw\b", re.I), "Shaw"),
+    (re.compile(r"\beastlink\b", re.I), "Eastlink"),
+]
+_LOCAL_CALLER_ID_Q_RE = re.compile(
+    r"\b(?:calling\s+from|who\s+is\s+this|are\s+you\s+(?:with|from)|is\s+this|this\s+is)\b",
+    re.I,
+)
+
+
+def extract_transfer_comment_local(transcripts: list) -> str:
+    """Fallback local extractor for customer-stated Mobile, Color, GB, and Carrier."""
+    details = {}
+    specific_mobile_found = False
+    prev_bot_lower = ""
+    for entry in transcripts or []:
+        if not isinstance(entry, dict):
+            continue
+        speaker = entry.get("speaker")
+        text = (entry.get("text") or "").strip()
+        if not text:
+            continue
+        if speaker == "bot":
+            prev_bot_lower = text.lower()
+            continue
+        if speaker != "user":
+            continue
+
+        matched_specific = False
+        for pat, label in _LOCAL_MOBILE_PATTERNS:
+            if pat.search(text):
+                details["Mobile"] = label
+                specific_mobile_found = True
+                matched_specific = True
+                break
+        if not matched_specific and not specific_mobile_found:
+            for pat, label in _LOCAL_MOBILE_BRAND_FALLBACKS:
+                if pat.search(text):
+                    details["Mobile"] = label
+                    break
+
+        for pat, label in _LOCAL_COLOR_PATTERNS:
+            m = pat.search(text)
+            if m:
+                prefix = text[max(0, m.start() - 12):m.start()].lower()
+                if re.search(r"\b(?:not|no|don't want|except)\s+$", prefix):
+                    continue
+                details["Color"] = label
+                break
+
+        bot_asked_storage = any(
+            k in prev_bot_lower for k in ("storage", "256", "512", "1 tb", "1tb", "terabyte", "gb", "gig")
+        )
+        tb_match = re.search(r"\b([12])\s*(?:tb|terabytes?)\b|\b(one|two)\s+terabytes?\b", text, re.I)
+        gb_explicit = re.search(
+            r"(?<!\$)\b(64|100|128|150|200|256|300|512|1024)\s*(?:gb|gigs?|gigabytes?)\b",
+            text,
+            re.I,
+        )
+        gb_words = None
+        if bot_asked_storage or any(w in text.lower() for w in ("storage", "memory", "gb", "gig", "tb", "terabyte")):
+            if re.search(r"\btwo\s+(?:hundred\s+(?:and\s+)?)?fifty[- ]?six\b", text, re.I):
+                gb_words = "256 GB"
+            elif re.search(r"\bfive\s+(?:hundred\s+(?:and\s+)?)?twelve\b", text, re.I):
+                gb_words = "512 GB"
+            elif re.search(r"\bone\s+twenty[- ]?eight\b", text, re.I):
+                gb_words = "128 GB"
+        if tb_match:
+            raw_num = (tb_match.group(1) or tb_match.group(2) or "1").lower()
+            details["GB"] = f"{ {'one': '1', 'two': '2'}.get(raw_num, raw_num) } TB"
+        elif gb_explicit:
+            details["GB"] = f"{gb_explicit.group(1)} GB"
+        elif gb_words:
+            details["GB"] = gb_words
+        elif bot_asked_storage:
+            bare_gb = re.search(r"(?<![\d\$-])\b(128|256|512)\b(?![\d-])", text)
+            if bare_gb:
+                details["GB"] = f"{bare_gb.group(1)} GB"
+
+        bot_asked_carrier = any(
+            k in prev_bot_lower for k in ("carrier", "provider", "who are you with", "currently with", "network")
+        )
+        is_caller_id_question = "?" in text and bool(_LOCAL_CALLER_ID_Q_RE.search(text))
+        for pat, label in _LOCAL_CARRIER_PATTERNS:
+            if pat.search(text):
+                if is_caller_id_question and label == "Rogers" and not bot_asked_carrier:
+                    continue
+                if (
+                    label == "Rogers"
+                    and _LOCAL_CALLER_ID_Q_RE.search(text)
+                    and not re.search(r"\b(?:i'm|i am|im|currently|already|stay|with)\s+rogers\b", text, re.I)
+                    and not bot_asked_carrier
+                ):
+                    continue
+                details["Carrier"] = label
+                break
+
+    parts = [f"{k}: {details[k]}" for k in ("Mobile", "Color", "GB", "Carrier") if details.get(k)]
+    return " | ".join(parts)
+
+
+def queue_command(action: str, dispo: str = "NI", closer: str = "Danny", comment: str = None):
+    if comment is None and action == "transfer_closer":
+        start_idx = GLOBAL_STATE.get("call_transcript_start_idx", 0)
+        comment = (GLOBAL_STATE.get("last_transfer_comment") or "").strip() or extract_transfer_comment_local(
+            GLOBAL_STATE.get("transcripts", [])[start_idx:]
+        )
+    clean_comment = (comment or "").strip()
     with GLOBAL_STATE["command_lock"]:
         GLOBAL_STATE["command"] = {
             "id": f"{action}_{int(time.time()*1000)}_{str(uuid.uuid4())[:6]}",
             "action": action,
             "dispo": dispo,
             "closer": closer,
+            "comment": clean_comment,
             "timestamp": time.time()
         }
-    GUI_EVENT_QUEUE.put({"type": "command_queued", "action": action, "dispo": dispo, "closer": closer})
-    print(f"\n⚡ [Dialer Queue] Dispatched command: {action} (dispo: {dispo}, closer: {closer})", flush=True)
+    GUI_EVENT_QUEUE.put({"type": "command_queued", "action": action, "dispo": dispo, "closer": closer, "comment": clean_comment})
+    if clean_comment:
+        print(f"\n⚡ [Dialer Queue] Dispatched command: {action} (dispo: {dispo}, closer: {closer}) | Comment: {clean_comment}", flush=True)
+    else:
+        print(f"\n⚡ [Dialer Queue] Dispatched command: {action} (dispo: {dispo}, closer: {closer})", flush=True)
 
 # ---------------------------------------------------------------------------
 # HTTP SYNC SERVER (PORT 8765 - VICIDIAL EXTENSION & SIMULATOR)
@@ -1412,6 +1608,9 @@ async def _server_receiver_loop(ws, call_id: str):
                 last_audio_kind = None
                 full = data.get("full_reply", "")
                 tag = data.get("action_tag")
+                turn_comment = (data.get("comment") or "").strip()
+                if turn_comment:
+                    GLOBAL_STATE["last_transfer_comment"] = turn_comment
                 if full:
                     print(f"🤖 [Sarah Full Turn]: \"{full}\"", flush=True)
                     GLOBAL_STATE["transcripts"].append({"speaker": "bot", "text": full, "time": time.time()})
@@ -1440,8 +1639,9 @@ async def _server_receiver_loop(ws, call_id: str):
                             time.sleep(0.1)
                         if not CALL_STOP_EVENT.is_set():
                             time.sleep(0.8)  # small buffer flush delay so customer hears the end of sentence
+                            transfer_comment = turn_comment or GLOBAL_STATE.get("last_transfer_comment") or None
                             print("🎯 >>> [ACTION: TRANSFER] Speech complete! Connecting to senior specialist Danny <<<", flush=True)
-                            queue_command("transfer_closer", dispo="XFER", closer="Danny")
+                            queue_command("transfer_closer", dispo="XFER", closer="Danny", comment=transfer_comment)
                             time.sleep(0.5)
                             print("🏁 [Call Successfully Transferred & Closed] Session complete.\n" + "="*65, flush=True)
                             CALL_STOP_EVENT.set()

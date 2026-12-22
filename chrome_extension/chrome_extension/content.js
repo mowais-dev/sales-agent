@@ -539,9 +539,68 @@
     }
   }
 
-  function executeTransferCloser() {
+  function applyTransferComment(commentText) {
+    const cleanText = String(commentText || "").trim();
+    if (!cleanText) return false;
+
+    const docs = [document];
+    try {
+      document.querySelectorAll("iframe, frame").forEach((fr) => {
+        try {
+          if (fr.contentDocument) docs.push(fr.contentDocument);
+        } catch (e) {}
+      });
+    } catch (e) {}
+
+    let updated = false;
+    for (const doc of docs) {
+      try {
+        const commentsEl =
+          doc.getElementById("comments") ||
+          doc.querySelector('textarea[name="comments"]') ||
+          (doc.vicidial_form && doc.vicidial_form.comments);
+        if (!commentsEl) continue;
+
+        const prev = String(commentsEl.value || "").trim();
+        const nextVal = prev
+          ? (prev.includes(cleanText) ? prev : `${prev} | ${cleanText}`)
+          : cleanText;
+
+        if (commentsEl.value !== nextVal) {
+          commentsEl.value = nextVal;
+          try {
+            commentsEl.dispatchEvent(new Event("input", { bubbles: true }));
+            commentsEl.dispatchEvent(new Event("change", { bubbles: true }));
+          } catch (e) {}
+        }
+
+        const otherTabEl =
+          doc.getElementById("other_tab_comments") ||
+          doc.querySelector('input[name="other_tab_comments"]');
+        if (otherTabEl) otherTabEl.value = nextVal;
+
+        const dispoCommentsEl =
+          doc.getElementById("dispo_comments") ||
+          doc.querySelector('textarea[name="dispo_comments"]');
+        if (dispoCommentsEl) {
+          dispoCommentsEl.value = nextVal;
+          try {
+            dispoCommentsEl.dispatchEvent(new Event("input", { bubbles: true }));
+            dispoCommentsEl.dispatchEvent(new Event("change", { bubbles: true }));
+          } catch (e) {}
+        }
+
+        updated = true;
+        console.log("[Dynamic Solutions SMS] 📝 Populated VICIdial comments:", nextVal);
+      } catch (e) {}
+    }
+    return updated;
+  }
+
+  function executeTransferCloser(commentText = "") {
     console.log("[Dynamic Solutions SMS] 🔀 Starting Transfer to Local Closer sequence...");
     showHudToast("🔀 Transferring to Local Closer...", "#38bdf8");
+    applyTransferComment(commentText);
     dismissAlertBox();
 
     // 1. Dispatch custom events to Main World Bridge (and postMessage)
@@ -879,7 +938,7 @@
         captureDialerSnapshot();
         sendResponse({ ok: true });
       } else if (msg.action === "transfer_call" || msg.action === "transfer_closer") {
-        executeTransferCloser();
+        executeTransferCloser(msg.comment || "");
         sendResponse({ ok: true });
       } else if (msg.action === "trigger_dispo") {
         handleHangupAndDispo(msg.dispo || "NI");
@@ -904,7 +963,7 @@
         console.log("[Dynamic Solutions SMS] 📥 Received command from Python:", cmd);
 
         if (cmd.action === "transfer_call" || cmd.action === "transfer_closer" || (cmd.action === "hangup_and_dispo" && cmd.dispo === "XFER")) {
-          executeTransferCloser();
+          executeTransferCloser(cmd.comment || "");
           agentFetchJson(ACK_ENDPOINT, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
