@@ -531,13 +531,16 @@ def classify_instant_emotion(user_text: str) -> Optional[str]:
     u = re.sub(r"[^a-zA-Z0-9\s'?]", " ", user_text.lower())
     u = re.sub(r"\s+", " ", u).strip()
 
-    # Never pre-dispatch on hard hangup / goodbye / callback-time exits
+    # Never pre-dispatch on hard hangup / polite decline / callback-time exits
     exit_phrases = (
         "not interested", "remove my number", "stop calling", "don't call", "dont call",
         "no one", "nobody", "only one line", "just me", "goodbye", "bye",
-        "call me at", "call me back at", "call back at", "pm", "am", "tomorrow", "driving"
+        "no i'm okay", "no im okay", "no i am okay", "no i'm good", "no im good",
+        "no thank", "no thanks", "thank you for calling", "thanks for calling",
+        "all good thank", "all good thanks",
+        "call me at", "call me back at", "call back at", "tomorrow", "driving"
     )
-    if any(p in u for p in exit_phrases):
+    if any(p in u for p in exit_phrases) or re.search(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", u):
         return None
 
     if any(k in u for k in CORRECTION_KEYWORDS):
@@ -548,9 +551,9 @@ def classify_instant_emotion(user_text: str) -> Optional[str]:
     greeting_markers = (
         "i'm fine", "i am fine", "im fine", "doing good", "doing well", "doing great",
         "doing awesome", "pretty good", "not bad", "good how are you", "fine how are you",
-        "fine thank you", "good thank you", "good thanks", "fine thanks"
+        "fine thank you", "i'm good thank", "i am good thank", "good thanks", "fine thanks"
     )
-    if any(g in u for g in greeting_markers) and not has_pending_question(user_text):
+    if not u.startswith("no ") and " no " not in f" {u} " and any(g in u for g in greeting_markers) and not has_pending_question(user_text):
         return "WARM"
 
     # Never pre-dispatch annoying praise/filler clips ("Good question", "Great", etc.) when caller asks a question
@@ -1568,7 +1571,12 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                     # EMERGENCY FALLBACK: Never allow empty bot reply if vLLM drops!
                     if not full_bot_reply and not cancel_current_turn.is_set():
                         u_low = user_text.lower()
-                        if any(k in u_low for k in ["samsung", "galaxy"]):
+                        u_norm = re.sub(r"[^a-z0-9\s']", " ", u_low)
+                        u_norm = re.sub(r"\s+", " ", u_norm).strip()
+                        if any(k in u_norm for k in ["not interested", "remove my number", "stop calling", "no thank", "no thanks", "no i'm okay", "no im okay", "no i am okay", "no i'm good", "no im good", "thank you for calling", "all good thank", "no one", "only one line"]) or u_norm in ("no", "nope", "nah"):
+                            full_bot_reply = "No problem at all. Thank you so much for your time today and have a wonderful day."
+                            action_tag = "HANGUP"
+                        elif any(k in u_low for k in ["samsung", "galaxy"]):
                             full_bot_reply = "The Samsung Galaxy S26 Ultra is a fantastic choice. Which color do you prefer, Cobalt Violet, Sky Blue, Black, or White?"
                         elif any(k in u_low for k in ["apple", "iphone"]):
                             full_bot_reply = "The Apple iPhone 18 Pro is a phenomenal device. Which color do you prefer, Burgundy, Glacier, Silver, or Black?"
@@ -1582,6 +1590,8 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         elif turn_has_question and any(k in u_low for k in ["rogers", "telus", "bell", "calling from", "who is this", "which company", "provider"]):
                             c_label = session.campaign_data.get("company_name", "Rogers") if isinstance(session.campaign_data, dict) else "Rogers"
                             full_bot_reply = f"Yes, I am calling from {c_label}. Are you interested in hearing about our offer?"
+                        elif pitch_already_sent:
+                            full_bot_reply = "Which brand would you prefer for your new phone: Apple, Samsung, or Google?"
                         else:
                             full_bot_reply = "The reason for my call is an exclusive loyalty promotion offering a brand new phone with 150 gigs of data for fifty dollars a month with zero down payment. Are you interested in taking advantage of this upgrade?"
                         

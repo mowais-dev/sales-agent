@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Dynamic Solutions SMS - Main World VICIdial Execution Bridge
  * Runs in "world": "MAIN" to directly access VICIdial's window functions
  */
@@ -161,12 +161,17 @@
   function dismissNativeNoneInSession() {
     try {
       const box = document.getElementById("NoneInSessionBox");
-      if (box && box.style.visibility !== "hidden" && typeof window.NoneInSessionOK === "function") {
-        window.NoneInSessionOK();
-        console.log("[Dynamic Solutions SMS] ✅ [Main World] NoneInSessionOK() executed!");
+      if (box && box.style.visibility !== "hidden") {
+        if (typeof window.NoneInSessionCalL === "function") {
+          window.NoneInSessionCalL("LOGIN");
+          console.log("[Dynamic Solutions SMS] ✅ [Main World] NoneInSessionCalL('LOGIN') executed!");
+        } else if (typeof window.NoneInSessionOK === "function") {
+          window.NoneInSessionOK();
+          console.log("[Dynamic Solutions SMS] ✅ [Main World] NoneInSessionOK() executed!");
+        }
       }
     } catch (err) {
-      console.error("[Dynamic Solutions SMS] ❌ NoneInSessionOK error:", err);
+      console.error("[Dynamic Solutions SMS] ❌ NoneInSessionCalL error:", err);
     }
   }
   window.__ds_none_in_session_ok = dismissNativeNoneInSession;
