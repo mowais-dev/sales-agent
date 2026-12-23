@@ -5,6 +5,8 @@
   "default_bot_id": "720491",
   "vicidial_port": 8765,
   "auto_ssh_tunnel": true,
+  "wasapi_exclusive": false,
+  "audio_blocksize": 1024,
   "ssh_host": "81.27.69.179",
   "ssh_port": 30826,
   "ssh_user": "root",
