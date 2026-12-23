@@ -425,9 +425,35 @@
     }
   }
 
-  // Continuous Alert & Dispo Watchdog
+  function dismissNoneInSessionBox() {
+    if (!isExtensionActive) return;
+    const box = document.getElementById("NoneInSessionBox");
+    if (!box) return;
+    const styleVis = (box.style.visibility || "").toLowerCase();
+    const comp = window.getComputedStyle ? window.getComputedStyle(box) : null;
+    const isVisible = styleVis !== "hidden" && (!comp || (comp.visibility !== "hidden" && comp.display !== "none"));
+    if (!isVisible) return;
+
+    if (!window.__last_none_session_ok || (Date.now() - window.__last_none_session_ok) > 1000) {
+      window.__last_none_session_ok = Date.now();
+      console.log("[Dynamic Solutions SMS] 🔄 'No one is in your session' detected -> Clicking Go Back (NoneInSessionOK)...");
+      const goBackAnchor =
+        box.querySelector('a[onclick*="NoneInSessionOK"]') ||
+        Array.from(box.querySelectorAll("a")).find((a) => (a.innerText || a.textContent || "").trim().toLowerCase() === "go back");
+      if (goBackAnchor) {
+        try { goBackAnchor.click(); } catch (e) {}
+      }
+      try { document.dispatchEvent(new CustomEvent("ds_none_in_session_ok", { bubbles: true })); } catch (e) {}
+      try { window.dispatchEvent(new CustomEvent("ds_none_in_session_ok")); } catch (e) {}
+      try { window.postMessage({ type: "DS_NONE_IN_SESSION_OK" }, "*"); } catch (e) {}
+      showHudToast("🔄 Auto-clicked 'Go Back' on empty session prompt", "#38bdf8");
+    }
+  }
+
+  // Continuous Alert, Empty-Session & Dispo Watchdog
   setInterval(() => {
     dismissAlertBox();
+    dismissNoneInSessionBox();
 
     // If Dispo screen is open and already highlighted, submit it
     const dispoBox = document.getElementById("DispoSelectBox");
@@ -923,18 +949,18 @@
       if (onCallSyncedToAgent) {
         dot.style.background = "#10b981";
         dot.style.boxShadow = "0 0 8px #10b981";
-        statusText.textContent = "🟢 ON CALL (v1.2.3)";
+        statusText.textContent = "🟢 ON CALL (v1.2.4)";
         statusText.style.color = "#34d399";
       } else {
         dot.style.background = "#f59e0b";
         dot.style.boxShadow = "0 0 8px #f59e0b";
-        statusText.textContent = "⏳ SYNCING CALL (v1.2.3)";
+        statusText.textContent = "⏳ SYNCING CALL (v1.2.4)";
         statusText.style.color = "#fbbf24";
       }
     } else {
       dot.style.background = "#94a3b8";
       dot.style.boxShadow = "none";
-      statusText.textContent = "⚪ IDLE / READY (v1.2.3)";
+      statusText.textContent = "⚪ IDLE / READY (v1.2.4)";
       statusText.style.color = "#94a3b8";
     }
   }

@@ -158,6 +158,19 @@
   window.__ds_native_dispo = executeNativeDispo;
   window.__ds_native_transfer_closer = executeNativeTransferCloser;
 
+  function dismissNativeNoneInSession() {
+    try {
+      const box = document.getElementById("NoneInSessionBox");
+      if (box && box.style.visibility !== "hidden" && typeof window.NoneInSessionOK === "function") {
+        window.NoneInSessionOK();
+        console.log("[Dynamic Solutions SMS] ✅ [Main World] NoneInSessionOK() executed!");
+      }
+    } catch (err) {
+      console.error("[Dynamic Solutions SMS] ❌ NoneInSessionOK error:", err);
+    }
+  }
+  window.__ds_none_in_session_ok = dismissNativeNoneInSession;
+
   // Listen to CustomEvents on both document and window
   document.addEventListener("ds_native_hangup", executeNativeHangup);
   window.addEventListener("ds_native_hangup", executeNativeHangup);
@@ -172,6 +185,9 @@
   document.addEventListener("ds_native_transfer_closer", executeNativeTransferCloser);
   window.addEventListener("ds_native_transfer_closer", executeNativeTransferCloser);
 
+  document.addEventListener("ds_none_in_session_ok", dismissNativeNoneInSession);
+  window.addEventListener("ds_none_in_session_ok", dismissNativeNoneInSession);
+
   // Listen to postMessage across worlds and iframes
   window.addEventListener("message", (e) => {
     if (!e.data) return;
@@ -181,6 +197,8 @@
       executeNativeDispo(e.data.code);
     } else if (e.data.type === "DS_NATIVE_TRANSFER_CLOSER") {
       executeNativeTransferCloser();
+    } else if (e.data.type === "DS_NONE_IN_SESSION_OK") {
+      dismissNativeNoneInSession();
     }
   });
 })();
