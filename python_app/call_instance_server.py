@@ -534,6 +534,7 @@ def classify_instant_emotion(user_text: str) -> Optional[str]:
     # Never pre-dispatch on hard hangup / polite decline / callback-time exits
     exit_phrases = (
         "not interested", "remove my number", "stop calling", "don't call", "dont call",
+        "don't want", "dont want", "don't need", "dont need",
         "no one", "nobody", "only one line", "just me", "goodbye", "bye",
         "no i'm okay", "no im okay", "no i am okay", "no i'm good", "no im good",
         "no thank", "no thanks", "thank you for calling", "thanks for calling",
@@ -1573,7 +1574,7 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         u_low = user_text.lower()
                         u_norm = re.sub(r"[^a-z0-9\s']", " ", u_low)
                         u_norm = re.sub(r"\s+", " ", u_norm).strip()
-                        if any(k in u_norm for k in ["not interested", "remove my number", "stop calling", "no thank", "no thanks", "no i'm okay", "no im okay", "no i am okay", "no i'm good", "no im good", "thank you for calling", "all good thank", "no one", "only one line"]) or u_norm in ("no", "nope", "nah"):
+                        if any(k in u_norm for k in ["not interested", "remove my number", "stop calling", "no thank", "no thanks", "don't want", "dont want", "don't need", "dont need", "no i'm okay", "no im okay", "no i am okay", "no i'm good", "no im good", "thank you for calling", "all good thank", "no one", "only one line"]) or u_norm in ("no", "nope", "nah"):
                             full_bot_reply = "No problem at all. Thank you so much for your time today and have a wonderful day."
                             action_tag = "HANGUP"
                         elif any(k in u_low for k in ["samsung", "galaxy"]):
