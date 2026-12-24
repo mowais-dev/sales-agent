@@ -395,15 +395,10 @@ def format_transfer_comment(details: dict) -> str:
 
 
 TELECOM_INITIAL_PROMPT = (
-    "Live phone call with Rogers, Rogers Communications, Fido, Telus, Koodo, Bell, and Virgin Plus promotions. "
-    "New cell phone or cell device offered: Apple iPhone 18 Pro, iPhone 18 Pro Max, iPhone 17 Pro, iPhone 17 Pro Max, "
-    "Samsung Galaxy S26 Ultra, Samsung Galaxy S25 Ultra, Google Pixel 11 Pro XL, Google Pixel 10 Pro XL. "
-    "Colors: Burgundy, Glacier, Silver, Black, Cosmic Orange, Deep Blue, "
-    "Cobalt Violet, Sky Blue, White, Titanium Silver Blue, Titanium White Silver, Titanium Gray, Titanium Black, "
-    "Obsidian, Canyon, Olive, Fog, Moonstone, Jade, Porcelain. "
-    "Plan 5G Plus Unlimited: unlimited talk and text, unlimited calling and texting, unlimited text messages in Canada, USA, North America, and Mexico, "
-    "1000 international minutes, 150 GB, 150 gigs of data for 20 dollars plan or 50 dollars a month with zero down, "
-    "storage options, which storage, 256 GB, 512 GB for 35 or 55 dollars, 1 TB for 40 or 60 dollars, caller ID, mobile screen, callback."
+    "Canadian wireless loyalty call: Rogers, Fido, Telus, Koodo, Bell, Virgin Plus, "
+    "Apple, iPhone, Samsung, Galaxy, Google, Pixel, Burgundy, Glacier, Silver, Black, "
+    "Cosmic Orange, Deep Blue, Cobalt Violet, Sky Blue, Obsidian, Canyon, Olive, Fog, "
+    "Moonstone, Jade, Porcelain, 150 GB, 256 GB, 512 GB, 1 TB, callback, transfer."
 )
 
 def get_whisper():
@@ -1106,28 +1101,44 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         continue
 
                     rms_energy = float(np.sqrt(np.mean(full_audio**2)))
-                    if rms_energy < 0.005: # Sensitive floor for telephone caller audio (reject only digital zero silence)
+                    if rms_energy < 0.004:  # Sensitive floor for telephone caller audio (reject only digital zero silence)
                         await websocket.send_json({"type": "stt_result", "text": "", "turn": session.active_turn})
                         continue
 
-                    # 1. Server STT with VAD filter to prevent silence hallucinations ("you")
+                    # Gentle auto-gain for quiet telephone caller audio so soft words aren't lost
+                    if 0.004 <= rms_energy < 0.05:
+                        peak_amp = float(np.max(np.abs(full_audio)))
+                        gain = min(0.06 / max(rms_energy, 1e-6), 0.90 / max(peak_amp, 1e-6))
+                        if gain > 1.05:
+                            full_audio = np.clip(full_audio * gain, -0.95, 0.95).astype(np.float32)
+
+                    # 1. Server STT with VAD + per-segment confidence filter to prevent hallucinations
                     t_stt_start = time.time()
                     loop = asyncio.get_event_loop()
                     def _transcribe():
                         segs, info = whisper.transcribe(
                             full_audio,
-                            beam_size=2,
-                            best_of=2,
+                            beam_size=5,
+                            best_of=5,
                             temperature=0.0,
+                            condition_on_previous_text=False,
                             without_timestamps=True,
                             language="en",
                             vad_filter=True,
-                            vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=200),
+                            vad_parameters=dict(min_silence_duration_ms=400, speech_pad_ms=250),
                             initial_prompt=TELECOM_INITIAL_PROMPT
                         )
-                        if getattr(info, 'no_speech_prob', 0.0) > 0.65:
-                            return ""
-                        return " ".join(s.text for s in segs).strip()
+                        kept = []
+                        for s in segs:
+                            ns_prob = getattr(s, 'no_speech_prob', 0.0)
+                            avg_lp = getattr(s, 'avg_logprob', 0.0)
+                            if ns_prob > 0.72 and avg_lp < -1.0:
+                                continue
+                            if avg_lp < -1.55:
+                                continue
+                            if s.text and s.text.strip():
+                                kept.append(s.text.strip())
+                        return " ".join(kept).strip()
 
                     user_text = await loop.run_in_executor(_STT_EXECUTOR, _transcribe)
                     stt_ms = (time.time() - t_stt_start) * 1000

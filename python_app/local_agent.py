@@ -17,6 +17,7 @@ import queue
 import collections
 import re
 import math
+import concurrent.futures
 import asyncio
 import threading
 import subprocess
@@ -1827,9 +1828,11 @@ async def _mic_streaming_loop(ws, call_id: str):
         is_speaking = False
         last_speech_time = 0.0
         consecutive_barge_frames = 0
-        pre_speech_ring = collections.deque(maxlen=6)  # ~380ms rolling buffer for soft word onsets
+        barge_onset_chunks = []
+        pre_speech_ring = collections.deque(maxlen=10)  # ~640ms rolling buffer for soft word onsets
         turn_audio_buffer = []
         last_st_check_time = 0.0
+        smart_turn_exec = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
         turn1_silence_start = None
         turn1_stt_wait_until = 0.0
@@ -1878,6 +1881,11 @@ async def _mic_streaming_loop(ws, call_id: str):
                 last_speech_time = now
             else:
                 dyn_threshold = VAD_ENERGY_THRESHOLD
+                if barge_onset_chunks:
+                    for b_chunk in barge_onset_chunks:
+                        pre_speech_ring.append(b_chunk)
+                    barge_onset_chunks.clear()
+                    consecutive_barge_frames = 0
 
             # Mirror caller audio to operator monitor buffer only when unmuted and caller is actually speaking
             if not MONITOR_MUTED and rms > VAD_ENERGY_THRESHOLD:
@@ -1887,9 +1895,12 @@ async def _mic_streaming_loop(ws, call_id: str):
             if BOT_IS_TALKING.is_set():
                 if rms > dyn_threshold:
                     consecutive_barge_frames += 1
+                    barge_onset_chunks.append(chunk_16k)
+                    if len(barge_onset_chunks) > 8:
+                        barge_onset_chunks.pop(0)
                     bot_speaking_duration = now - BOT_SPEECH_TIMESTAMP.get("start", 0)
 
-                    # Yield quickly (after 0.25s + 3 frames ~190ms) so callers asking follow-ups aren't talked over
+                    # Yield quickly (after 0.25s + 3 frames ~190ms) keeping frames 1..3 so opening words aren't clipped
                     if bot_speaking_duration > 0.25 and consecutive_barge_frames >= 3:
                         print("\n⚡ [Barge-in Detected] Customer interrupted Sarah! Cutting bot audio...", flush=True)
                         STOP_PLAYBACK_EVENT.set()
@@ -1906,14 +1917,18 @@ async def _mic_streaming_loop(ws, call_id: str):
                         is_speaking = True
                         turn_audio_buffer.clear()
                         last_st_check_time = 0.0
-                        turn_audio_buffer.append(chunk_16k)
+                        for b_chunk in barge_onset_chunks:
+                            turn_audio_buffer.append(b_chunk)
+                            await ws.send(b_chunk.tobytes())
+                        barge_onset_chunks.clear()
                         turn1_silence_start = None
                         midcall_silence_start = None
                         presence_check_done = False
                         last_speech_time = time.time()
-                        await ws.send(chunk_16k.tobytes())
                 else:
                     consecutive_barge_frames = max(0, consecutive_barge_frames - 1)
+                    if consecutive_barge_frames == 0:
+                        barge_onset_chunks.clear()
                 continue
 
             # 2. Silence / Dead Air Watchdog (Active when bot is not speaking and customer is not speaking)
@@ -1982,7 +1997,9 @@ async def _mic_streaming_loop(ws, call_id: str):
                         if silence_elapsed >= current_min_silence and (now_check - last_st_check_time) >= SMART_TURN_CHECK_INTERVAL and len(turn_audio_buffer) >= 4:
                             last_st_check_time = now_check
                             cat_audio = np.concatenate(turn_audio_buffer).astype(np.float32)
-                            is_complete, prob, lat_ms = SMART_TURN_DETECTOR.predict(cat_audio)
+                            is_complete, prob, lat_ms = await loop.run_in_executor(
+                                smart_turn_exec, SMART_TURN_DETECTOR.predict, cat_audio
+                            )
                             if is_complete:
                                 if is_first_turn:
                                     turn1_stt_wait_until = time.time() + 3.0
@@ -2024,6 +2041,10 @@ async def _mic_streaming_loop(ws, call_id: str):
         if not CALL_STOP_EVENT.is_set():
             print(f"Ear streaming error: {e}", flush=True)
     finally:
+        try:
+            smart_turn_exec.shutdown(wait=False)
+        except Exception:
+            pass
         try:
             in_stream.stop()
             in_stream.close()
