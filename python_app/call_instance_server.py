@@ -1669,6 +1669,69 @@ _DIGIT_WORDS = {
     '5': 'five', '6': 'six', '7': 'seven', '8': 'eight', '9': 'nine',
 }
 
+_ONES_WORDS = (
+    'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+    'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+    'seventeen', 'eighteen', 'nineteen',
+)
+_TENS_WORDS = ('', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety')
+
+def _int_to_words(n: int) -> str:
+    """Converts a non-negative integer into natural spoken English words for F5-TTS pacing."""
+    if n < 0:
+        return f"minus {_int_to_words(-n)}"
+    if n < 20:
+        return _ONES_WORDS[n]
+    if n < 100:
+        q, r = divmod(n, 10)
+        return _TENS_WORDS[q] if r == 0 else f"{_TENS_WORDS[q]} {_ONES_WORDS[r]}"
+    if n < 1000:
+        q, r = divmod(n, 100)
+        return f"{_ONES_WORDS[q]} hundred" if r == 0 else f"{_ONES_WORDS[q]} hundred {_int_to_words(r)}"
+    for scale_val, scale_name in ((1_000_000_000, 'billion'), (1_000_000, 'million'), (1_000, 'thousand')):
+        if n >= scale_val:
+            q, r = divmod(n, scale_val)
+            head = f"{_int_to_words(q)} {scale_name}"
+            return head if r == 0 else f"{head} {_int_to_words(r)}"
+    return str(n)
+
+def _money_to_words(amount_str: str, cents_str: Optional[str] = None) -> str:
+    """Converts dollar/cent numeric strings like '50' or '50.99' into full spoken English words."""
+    dollars = int(amount_str.replace(',', ''))
+    cents = int(cents_str) if cents_str is not None else 0
+    if dollars == 0 and cents > 0:
+        return f"{_int_to_words(cents)} {'cent' if cents == 1 else 'cents'}"
+    d_unit = 'dollar' if dollars == 1 else 'dollars'
+    res = f"{_int_to_words(dollars)} {d_unit}"
+    if cents > 0:
+        c_unit = 'cent' if cents == 1 else 'cents'
+        res = f"{res} and {_int_to_words(cents)} {c_unit}"
+    return res
+
+_STORAGE_UNIT_MAP = {
+    'gb': ('gigabyte', 'gigabytes'),
+    'gigabyte': ('gigabyte', 'gigabytes'),
+    'gigabytes': ('gigabyte', 'gigabytes'),
+    'gig': ('gig', 'gigs'),
+    'gigs': ('gig', 'gigs'),
+    'mb': ('megabyte', 'megabytes'),
+    'megabyte': ('megabyte', 'megabytes'),
+    'megabytes': ('megabyte', 'megabytes'),
+    'tb': ('terabyte', 'terabytes'),
+    'terabyte': ('terabyte', 'terabytes'),
+    'terabytes': ('terabyte', 'terabytes'),
+    'kb': ('kilobyte', 'kilobytes'),
+    'mbps': ('megabit per second', 'megabits per second'),
+    'gbps': ('gigabit per second', 'gigabits per second'),
+    'kbps': ('kilobit per second', 'kilobits per second'),
+}
+
+def _unit_to_words(num_str: str, unit_raw: str) -> str:
+    """Converts numeric value + storage/speed unit (e.g. '150GB' -> 'one hundred fifty gigabytes')."""
+    val = int(num_str.replace(',', ''))
+    sing, plur = _STORAGE_UNIT_MAP[unit_raw.lower()]
+    return f"{_int_to_words(val)} {sing if val == 1 else plur}"
+
 def _spell_digits(digits: str) -> str:
     return ' '.join(_DIGIT_WORDS[d] for d in digits if d in _DIGIT_WORDS)
 
@@ -1697,7 +1760,7 @@ def _spell_alnum_code(code: str) -> str:
     return ', '.join(parts)
 
 def clean_speech_text(text: str) -> str:
-    """Normalizes markdown, punctuation, phone numbers, and IDs for unhurried natural F5-TTS dictation."""
+    """Normalizes markdown, punctuation, phone numbers, prices, quantities, and IDs for unhurried natural F5-TTS dictation."""
     t = text
     # Remove markdown bold/italics: **text**, *text*, __text__, _text_
     t = re.sub(r'[*_]{1,3}', '', t)
@@ -1710,6 +1773,10 @@ def clean_speech_text(text: str) -> str:
     t = t.replace('!', '.')
     t = re.sub(r'\s*:\s*', ', ', t)
     t = re.sub(r'\s+[-–—]+\s+', ', ', t)
+    # Fix missing spaces before digits early (e.g. 'with150GB' -> 'with 150GB', 'for50$' -> 'for 50$') while keeping 'S26'/'S25' intact
+    t = re.sub(r'([a-z]{2,})(\d)', r'\1 \2', t)
+    # Expand shorthand '/mo' or '/month' after prices/units (e.g. '$50/mo' -> '$50 per month')
+    t = re.sub(r'(?<=[A-Za-z0-9$])\s*/\s*mo(?:nth)?\b', ' per month', t, flags=re.IGNORECASE)
     # Pronounce Canadian postal codes & province cleanly in F5-TTS (prevents slurring "M4W1G9")
     t = re.sub(r'\bToronto,\s*ON\b', 'Toronto, Ontario,', t, flags=re.IGNORECASE)
     t = re.sub(
@@ -1746,17 +1813,35 @@ def clean_speech_text(text: str) -> str:
         lambda m: _spell_alnum_code(m.group(0)),
         t,
     )
-    # Expand standalone 4+ digit numbers (e.g. bare '720491' or '8765'), keeping prices, data sizes, and years intact
+    # Convert dollar amounts ('$50', '50$', '$20', '20$', '$50.99', '30 dollars') to spoken words so F5-TTS never rushes prices
+    t = re.sub(r'\$(\d[\d,]*)(?:\.(\d{2}))?\b', lambda m: _money_to_words(m.group(1), m.group(2)), t)
+    t = re.sub(r'(?<![A-Za-z0-9.])(\d[\d,]*)(?:\.(\d{2}))?\s*\$(?!\d)', lambda m: _money_to_words(m.group(1), m.group(2)), t)
+    t = re.sub(r'\b(\d{1,3}(?:,\d{3})*|\d+)\s+(dollars?|cents?|bucks?)\b', lambda m: f"{_int_to_words(int(m.group(1).replace(',', '')))} {m.group(2).lower()}", t, flags=re.IGNORECASE)
+    # Convert data/storage/speed quantities ('150GB', '150 GB', '512 GB', '100 Mbps') to spoken words
     t = re.sub(
-        r'(?<!\$)\b(\d{4,9})\b(?!\s*(?:GB|MB|TB|Gigs?|gigabytes?|Mbps|Kbps|MHz|GHz|Hz|months?|years?|days?|dollars?)\b)',
-        lambda m: m.group(0) if (len(m.group(1)) == 4 and m.group(1).startswith(('19', '20'))) else _group_spoken_digits(m.group(1)),
+        r'\b(\d{1,3}(?:,\d{3})*|\d+)\s*(GB|MB|TB|KB|Gigs?|gigabytes?|megabytes?|terabytes?|Mbps|Gbps|Kbps)\b',
+        lambda m: _unit_to_words(m.group(1), m.group(2)),
         t,
         flags=re.IGNORECASE,
     )
+    # Convert percentages ('50%', '50 percent') and telecom/time counts ('1000 minutes', '1,000 international minutes', '24 months', '0 down') to words
+    t = re.sub(r'\b(\d{1,3}(?:,\d{3})*|\d+)\s*%', lambda m: f"{_int_to_words(int(m.group(1).replace(',', '')))} percent", t)
+    t = re.sub(
+        r'\b(\d{1,3}(?:,\d{3})*|\d+)\s+(?=(?:(?:international|local|long[-\s]?distance|bonus|extra|monthly|free)\s+)*(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|lines?|phones?|devices?|percent|down)\b)',
+        lambda m: f"{_int_to_words(int(m.group(1).replace(',', '')))} ",
+        t,
+        flags=re.IGNORECASE,
+    )
+    # Convert comma-formatted numbers ('1,000', '2,500') cleanly into words
+    t = re.sub(r'\b(\d{1,3}(?:,\d{3})+)\b', lambda m: _int_to_words(int(m.group(1).replace(',', ''))), t)
+    # Expand remaining standalone 4+ digit numbers (e.g. bare '720491' or '8765'), keeping years intact
+    t = re.sub(
+        r'\b(\d{4,9})\b',
+        lambda m: m.group(0) if (len(m.group(1)) == 4 and m.group(1).startswith(('19', '20'))) else _group_spoken_digits(m.group(1)),
+        t,
+    )
     # Strip any remaining inline '#' markers cleanly
     t = re.sub(r'#(?=\w)', '', t)
-    # Fix missing spaces before digits (e.g. 'with150' -> 'with 150', 'of5G' -> 'of 5G') while keeping 'S26'/'S25' intact
-    t = re.sub(r'([a-z]{2,})(\d)', r'\1 \2', t)
     # Collapse repeated commas and whitespace into clean pauses
     t = re.sub(r',\s*,+', ',', t)
     t = re.sub(r'\s+', ' ', t).strip()
