@@ -26,7 +26,7 @@ import numpy as np
 import soundfile as sf
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 import uvicorn
 
 # Add current workspace to path
@@ -1016,6 +1016,26 @@ def health():
         "tts_cache_entries": len(_PCM_TTS_CACHE),
         "interjections_cached": len(GLOBAL_INTERJECTIONS.clips) if GLOBAL_INTERJECTIONS else 0
     }
+
+@app.get("/setup-files")
+def download_setup_files():
+    """Serves the packaged RDP setup bundle zip if placed in /setup-files or /workspace/setup-files."""
+    candidates = [
+        "/setup-files/SarahAgent_Complete_Setup.zip",
+        "/workspace/setup-files/SarahAgent_Complete_Setup.zip",
+        "/setup-files.zip",
+        "/workspace/setup-files.zip",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return FileResponse(path, media_type="application/zip", filename=os.path.basename(path))
+    for d in ("/setup-files", "/workspace/setup-files"):
+        if os.path.isdir(d):
+            zips = sorted(f for f in os.listdir(d) if f.lower().endswith(".zip"))
+            if zips:
+                p = os.path.join(d, zips[-1])
+                return FileResponse(p, media_type="application/zip", filename=zips[-1])
+    return JSONResponse({"error": "No setup zip found on server"}, status_code=404)
 
 @app.websocket("/ws_call/{call_id}")
 async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
