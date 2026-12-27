@@ -713,61 +713,76 @@ def is_answering_machine(text: str) -> bool:
     if not text:
         return False
     t = text.lower().strip()
-    am_signatures = [
-        # Operator intercept & busy / unavailable recordings
-        "try later", "try again later", "please try later", "please try again", "try calling later",
-        "not answering", "is not answering", "not available to answer", "party is not answering",
-        "busy at the moment", "line is busy", "is busy", "currently busy",
-        "cannot be reached", "is not reachable", "switched off", "out of coverage", "power off",
-        "subscriber", "the person you are calling", "party you are calling",
-        "call failed", "unallocated number", "disconnected", "no longer in service",
-        "system message", "automated system", "automated operator",
+    t_norm = re.sub(r"[^a-z0-9\s'?]", " ", t)
+    t_norm = re.sub(r"\s+", " ", t_norm).strip()
 
+    # Unambiguous automated voicemail, IVR Call Control, and carrier intercept signatures
+    hard_am_signatures = [
         # Carrier Call Control & IVR screening
         "call control", "had control", "has call control", "call controlling",
         "prove you are not", "automated caller", "to prove you are", "to be connected",
         "press five", "press 5", "press one", "press 1", "press two", "press 2",
         "press three", "press 3", "press four", "press 4", "press pound",
 
-        # Voicemail callback & availability promises
-        "as soon as possible", "as soon as we can", "as soon as i can",
-        "back as soon as", "call you back", "call back as soon as",
-        "get back to you", "will get back to you", "return your call",
-        "will return your call", "return your call as soon as",
-        "can't come to the phone", "cannot come to the phone", "unable to come to the phone",
-        "unable to take your call", "unable to take the call",
-        "not available right now", "not available to take your call",
-        "not available to take", "not here right now", "away from the phone",
-        "away from my desk", "out of the office",
-
-        # Voicemail recording invitations
-        "leave your name", "leave your number", "name and number",
-        "name and message", "leave a detailed message", "leave a brief message",
-        "leave a message", "leave your message", "please leave a message",
-        "please record your message", "record your message",
+        # Unambiguous voicemail & recording prompts
+        "voicemail", "voice mail", "mailbox", "mailbox is full",
+        "reach the voicemail", "reached the voicemail",
         "after the tone", "after the beep", "at the tone", "at the beep",
         "at the sound of the tone", "at the sound of the beep",
         "sound of the tone", "sound of the beep",
         "start of the tone", "start of the beep",
         "record at the tone", "record at the beep",
-        "please leave your name", "voicemail", "voice mail", "mailbox",
+        "leave a message", "leave your message", "please leave a message",
+        "please record your message", "record your message",
+        "leave a detailed message", "leave a brief message",
+        "leave your name", "please leave your name",
+        "name and number", "name and message",
+        "can't come to the phone", "cannot come to the phone", "unable to come to the phone",
+        "unable to take your call", "unable to take the call",
+        "not available to answer", "not available to take your call", "not available to take",
         "cannot take your call", "call has been forwarded",
         "temporarily unavailable", "temporary unavailable",
-        "reach the voicemail", "is not in service",
+        "away from my desk", "out of the office",
+
+        # Carrier / telco / SIT intercept recordings
+        "the person you are calling", "party you are calling", "party is not answering",
+        "is not answering", "cannot be reached", "is not reachable",
+        "switched off", "out of coverage", "power off", "subscriber",
         "number you have dialed", "number you dialed", "number you have called",
         "number you have died",  # Common Whisper transcription of "number you have dialed"
-        "call could not be completed", "no one is available",
-        "mailbox is full", "reached the voicemail",
-
-        # Operator intercept, SIT tones, & disconnected recordings
-        "check the number", "check the number and try again", "please check the number",
-        "service please check", "check the number and dial again",
-        "dial again", "try again", "not in service", "out of service"
+        "call could not be completed", "unallocated number",
+        "has been disconnected", "number is disconnected",
+        "no longer in service", "is not in service", "not in service", "out of service",
+        "line is busy", "busy at the moment", "try calling later", "try again later",
+        "please try later", "system message", "automated system", "automated operator",
+        "check the number and try again", "check the number and dial again",
+        "please check the number", "service please check",
     ]
-    for sig in am_signatures:
+    for sig in hard_am_signatures:
         if sig in t:
             return True
-    return False
+
+    # Live human question / callback-number request guard: never treat a caller asking
+    # for our callback number or asking a direct question as an answering machine.
+    human_question_or_cb_cues = (
+        "?", "your number", "any number", "phone number", "callback number", "call back number",
+        "what is ", "what's ", "whats ", "do you have", "can i ", "could i ", "should i ",
+        "so i can ", "so that i can ", "to call you back",
+        "i will call you back", "i'll call you back", "i can call you back", "let me call you back",
+    )
+    if any(cue in t_norm for cue in human_question_or_cb_cues):
+        return False
+
+    # Secondary voicemail availability phrases (only evaluated on non-question utterances)
+    soft_am_signatures = [
+        "try later", "please try again", "not answering", "currently busy",
+        "call failed", "no one is available", "away from the phone", "not available right now",
+        "leave your number", "check the number",
+        "call you back as soon as", "call you back shortly", "call back as soon as",
+        "get back to you as soon as", "will get back to you",
+        "will return your call", "return your call as soon as", "back as soon as",
+    ]
+    return any(sig in t_norm for sig in soft_am_signatures)
 
 def has_pending_question(user_text: str) -> bool:
     """Returns True if the caller is asking a question, condition, or concern that MUST be answered before any transfer or pitch dump."""
