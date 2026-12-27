@@ -38,16 +38,18 @@ foreach ($ip in $hostsList) {
         scp -o StrictHostKeyChecking=no -i $sshKey $setupScript "${target}:C:/setup_rdp.ps1"
         scp -o StrictHostKeyChecking=no -i $sshKey $EnvFile "${target}:C:/rdp_setup.env"
         ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup_rdp.ps1 -EnvPath C:\rdp_setup.env -ZipPath C:\SarahAgent_Setup.zip"
-        ssh -o StrictHostKeyChecking=no -i $sshKey $target "del C:\SarahAgent_Setup.zip C:\setup_rdp.ps1 C:\rdp_setup.env 2>nul"
+        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -Command Remove-Item -Force C:\SarahAgent_Setup.zip,C:\setup_rdp.ps1,C:\rdp_setup.env -EA 0"
     }
     elseif ($Mode -eq "update-config") {
         scp -o StrictHostKeyChecking=no -i $sshKey $setupScript "${target}:C:/setup_rdp.ps1"
         scp -o StrictHostKeyChecking=no -i $sshKey $EnvFile "${target}:C:/rdp_setup.env"
-        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup_rdp.ps1 -EnvPath C:\rdp_setup.env -UpdateConfigOnly && del C:\setup_rdp.ps1 C:\rdp_setup.env 2>nul"
+        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup_rdp.ps1 -EnvPath C:\rdp_setup.env -UpdateConfigOnly"
+        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -Command Remove-Item -Force C:\setup_rdp.ps1,C:\rdp_setup.env -EA 0"
     }
     elseif ($Mode -eq "verify") {
         scp -o StrictHostKeyChecking=no -i $sshKey $setupScript "${target}:C:/setup_rdp.ps1"
         scp -o StrictHostKeyChecking=no -i $sshKey $EnvFile "${target}:C:/rdp_setup.env"
-        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup_rdp.ps1 -EnvPath C:\rdp_setup.env -VerifyOnly && del C:\setup_rdp.ps1 C:\rdp_setup.env 2>nul"
+        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup_rdp.ps1 -EnvPath C:\rdp_setup.env -VerifyOnly"
+        ssh -o StrictHostKeyChecking=no -i $sshKey $target "powershell -NoProfile -Command Remove-Item -Force C:\setup_rdp.ps1,C:\rdp_setup.env -EA 0"
     }
 }
