@@ -364,7 +364,7 @@ New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Force | Out-Null
 Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "EfficiencyModeEnabled" -Type DWord -Value 0
 Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "SleepingTabsEnabled" -Type DWord -Value 0
 Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "IntensiveWakeUpThrottlingEnabled" -Type DWord -Value 0
-Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "BackgroundModeEnabled" -Type DWord -Value 1
+Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "BackgroundModeEnabled" -Type DWord -Value 0
 Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "AudioCaptureAllowed" -Type DWord -Value 1
 $allowUrls = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\AudioCaptureAllowedUrls"
 New-Item -Path $allowUrls -Force | Out-Null
@@ -412,9 +412,62 @@ $s1.Save()
 $edgeExe = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edgeExe)) { $edgeExe = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
 if (Test-Path $edgeExe) {
+    $profDir = Join-Path $InstallDir "edge_profile"
+    $profDef = Join-Path $profDir "Default"
+    New-Item -ItemType Directory -Path $profDef -Force | Out-Null
+    Copy-Item $prefPath (Join-Path $profDef "Preferences") -Force -EA 0
+
+    # Enable Developer mode on isolated Edge profile via CDP so --load-extension never triggers DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION (16777216)
+    try {
+        $taskPrn = New-ScheduledTaskPrincipal -UserId "Administrator" -LogonType Interactive
+        $ct = [System.Threading.CancellationToken]::None
+        $cdpCmd = "@echo off`r`nstart `"`" `"$edgeExe`" --user-data-dir=`"$profDir`" --remote-debugging-port=9222 --no-first-run --no-default-browser-check `"about:blank`"`r`n"
+        [System.IO.File]::WriteAllText("C:\edge_cdp_init.cmd", $cdpCmd, [System.Text.Encoding]::ASCII)
+        Register-ScheduledTask -TaskName "EdgeCdpInit" -Action (New-ScheduledTaskAction -Execute "C:\edge_cdp_init.cmd") -Principal $taskPrn -Force | Out-Null
+        Start-ScheduledTask -TaskName "EdgeCdpInit"
+        $wsUrl = $null
+        for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 1
+            try {
+                $pages = Invoke-RestMethod "http://127.0.0.1:9222/json" -TimeoutSec 2
+                $p = $pages | Where-Object { $_.type -eq "page" } | Select-Object -First 1
+                if ($p) { $wsUrl = $p.webSocketDebuggerUrl; break }
+            } catch {}
+        }
+        Unregister-ScheduledTask -TaskName "EdgeCdpInit" -Confirm:$false -EA 0
+        Remove-Item "C:\edge_cdp_init.cmd" -Force -EA 0
+        if ($wsUrl) {
+            $ws = New-Object System.Net.WebSockets.ClientWebSocket
+            $ws.ConnectAsync([Uri]$wsUrl, $ct).Wait()
+            $sendCdp = {
+                param($cid, $meth, $pObj)
+                $js = @{ id = $cid; method = $meth; params = $pObj } | ConvertTo-Json -Depth 6 -Compress
+                $by = [System.Text.Encoding]::UTF8.GetBytes($js)
+                $ws.SendAsync((New-Object System.ArraySegment[byte] -ArgumentList @(,$by)), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $ct).Wait()
+                $rb = New-Object byte[] 32768
+                for ($k = 0; $k -lt 20; $k++) {
+                    $rs = $ws.ReceiveAsync((New-Object System.ArraySegment[byte] -ArgumentList @(,$rb)), $ct).Result
+                    $tx = [System.Text.Encoding]::UTF8.GetString($rb, 0, $rs.Count)
+                    if ($tx -match "`"id`":$cid\b") { return $tx }
+                }
+                return ""
+            }
+            & $sendCdp 1 "Page.navigate" @{ url = "edge://extensions" } | Out-Null
+            Start-Sleep -Seconds 3
+            & $sendCdp 2 "Runtime.evaluate" @{ expression = "new Promise((res)=>{ chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true}, ()=>setTimeout(()=>res('OK'), 1200)); })"; awaitPromise = $true; returnByValue = $true } | Out-Null
+            & $sendCdp 3 "Browser.close" @{} | Out-Null
+            try { $ws.CloseAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, "done", $ct).Wait() } catch {}
+            for ($j = 0; $j -lt 10; $j++) { if (-not (Get-Process msedge -EA 0)) { break }; Start-Sleep -Milliseconds 500 }
+        }
+        Stop-Process -Name msedge -Force -EA 0
+    } catch {
+        Write-Warning "Edge CDP Developer mode setup skipped: $($_.Exception.Message)"
+        Stop-Process -Name msedge -Force -EA 0
+    }
+
     $s2 = $wsh.CreateShortcut((Join-Path $desk "VICIdial Edge (Sarah).lnk"))
     $s2.TargetPath = $edgeExe
-    $s2.Arguments = "--load-extension=`"$InstallDir\chrome_extension`" `"$DialerUrl`""
+    $s2.Arguments = "--user-data-dir=`"$profDir`" --load-extension=`"$InstallDir\chrome_extension`" --no-first-run --no-default-browser-check `"$DialerUrl`""
     $s2.WorkingDirectory = Split-Path $edgeExe
     $s2.Save()
 }
