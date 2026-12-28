@@ -334,7 +334,7 @@ def extract_customer_transfer_details(transcripts: list) -> dict:
         )
         tb_match = re.search(r"\b([12])\s*(?:tb|terabytes?)\b|\b(one|two)\s+terabytes?\b", text, re.I)
         gb_explicit = re.search(
-            r"(?<!\$)\b(64|100|128|150|200|256|300|512|1024)\s*(?:gb|gigs?|gigabytes?)\b",
+            r"(?<!\$)\b(64|128|256|512|1024)\s*(?:gb|gigs?|gigabytes?)\b",
             text,
             re.I,
         )
@@ -374,7 +374,7 @@ def extract_customer_transfer_details(transcripts: list) -> dict:
                 if (
                     label == "Rogers"
                     and _CALLER_ID_QUESTION_RE.search(text)
-                    and not re.search(r"\b(?:i'm|i am|im|currently|already|stay|with)\s+rogers\b", text, re.I)
+                    and not re.search(r"\b(?:i'm|i am|im|currently|already|stay|using|with|on)\s+rogers\b", text, re.I)
                     and not bot_asked_carrier
                 ):
                     continue
@@ -384,13 +384,19 @@ def extract_customer_transfer_details(transcripts: list) -> dict:
     return details
 
 
-def format_transfer_comment(details: dict) -> str:
-    """Format extracted customer details into a concise VICIdial comment string."""
+def format_transfer_comment(details: dict, default_carrier: str = "") -> str:
+    """Format Mobile, Color, GB, and Carrier for VICIdial comments, marking missing values 'yet to confirm'."""
+    d = details if isinstance(details, dict) else {}
     parts = []
-    for key in ("Mobile", "Color", "GB", "Carrier"):
-        val = (details.get(key) or "").strip() if isinstance(details, dict) else ""
-        if val:
-            parts.append(f"{key}: {val}")
+    for key in ("Mobile", "Color", "GB"):
+        val = (d.get(key) or "").strip()
+        parts.append(f"{key}: {val if val else 'yet to confirm'}")
+
+    carrier_val = (d.get("Carrier") or "").strip()
+    if not carrier_val:
+        dc = (default_carrier or "").strip()
+        carrier_val = f"yet to confirm (Default: {dc})" if dc else "yet to confirm"
+    parts.append(f"Carrier: {carrier_val}")
     return " | ".join(parts)
 
 
@@ -918,8 +924,13 @@ def build_system_prompt(lead_name="Valued Customer", campaign="Rogers Promotion"
                 continue
             q_low = q.lower()
             a_low = a.lower()
-            # Skip obsolete or duplicate color-list FAQs so the authoritative catalog table below is read ONLY ONCE
+            # Skip obsolete or duplicate color/model-list FAQs so only the latest flagship catalog is read ONCE
             if any(m in a_low for m in stale_color_markers) or "what colors do you have available" in q_low:
+                continue
+            if "which phones and models do you offer" in q_low:
+                clean_a = "On this loyalty promotion we offer the Apple iPhone 18 Pro and 18 Pro Max, Samsung Galaxy S26 Ultra, and Google Pixel 11 Pro XL."
+                f_lines.append(f"{idx + 1:2d}. Q: \"{q.strip().replace(chr(34), chr(39))}\" -> A: \"{clean_a}\"")
+                idx += 1
                 continue
             # Skip garbled duplicate pasted KB answers (#33) or fragmented raw Q&A script lines (#27-#29, #31-#32 handled cleanly below)
             if "no, i don't want to keep that cellphone" in a_low or any(fq in q_low for fq in fragmented_kb_questions):
@@ -963,14 +974,11 @@ OFFER, PLAN & OFFICIAL DEVICE CATALOG (AUTHORITATIVE):
 - Core Promotion: Brand new 5G flagship phone (zero down payment, 256 GB) with our 5G Plus Unlimited plan (150 GB of 5G data across Canada, USA, North America, and Mexico with no roaming fees, unlimited calls/texts, plus 1,000 international minutes) for $50/month total ($30 phone + $20 plan). 2-year contract; after 2 years you own the phone and only pay $20/month for the plan.
 - Zero downtime, keep your exact same phone number, and we handle switching or cancelling the old carrier so you never pay double.
 - Carrier & Flanker Brands: {carrier_note}
-- OFFICIAL PHONE MODELS & EXACT COLORS (STRICT — NEVER MIX COLORS BETWEEN MODELS!):
-  * Apple iPhone 18 Pro / Apple iPhone 18 Pro Max -> ONLY: Burgundy, Glacier, Silver, Black. (NO Cosmic Orange, NO Deep Blue, NO White on iPhone 18!)
-  * Apple iPhone 17 Pro Max -> ONLY: Silver, Cosmic Orange, Deep Blue.
-  * Samsung Galaxy S26 Ultra -> ONLY: Cobalt Violet, Sky Blue, Black, White. (NO Titanium on S26 Ultra! Titanium is Samsung S25 Ultra only!)
-  * Samsung Galaxy S25 Ultra -> ONLY: Titanium Silver Blue, Titanium White Silver, Titanium Gray, Titanium Black.
+- OFFICIAL PHONE MODELS & EXACT COLORS (STRICT — OFFER ONLY THESE LATEST FLAGSHIP MODELS; NEVER MENTION iPhone 17 Pro Max, Samsung S25 Ultra, or Google Pixel 10 Pro / 10 Pro XL):
+  * Apple iPhone 18 Pro / Apple iPhone 18 Pro Max -> ONLY: Burgundy, Glacier, Silver, Black. (NO Cosmic Orange, NO Deep Blue, NO White!)
+  * Samsung Galaxy S26 Ultra -> ONLY: Cobalt Violet, Sky Blue, Black, White. (NO Titanium!)
   * Google Pixel 11 Pro XL -> ONLY: Obsidian, Canyon, Olive, Fog.
-  * Google Pixel 10 Pro XL -> ONLY: Moonstone, Jade, Porcelain, Obsidian.
-  * STRICT COLOR ACCURACY RULE: ONLY suggest a color on a model where that exact color is listed above — NEVER invent or mix colors between brands or models (for example, Cosmic Orange exists ONLY on Apple iPhone 17 Pro Max, NEVER on iPhone 18 Pro/Pro Max and NEVER on any Samsung Galaxy like S25 Ultra or S26 Ultra). If a customer asks whether a model comes in an unlisted color, politely say no, state the exact colors that model comes in, and name ONLY the exact model from above that actually offers it. NEVER agree to an invalid color!
+  * STRICT COLOR & MODEL ACCURACY RULE: Offer ONLY the 3 models above (iPhone 18 Pro / 18 Pro Max, Samsung Galaxy S26 Ultra, Google Pixel 11 Pro XL) and ONLY the exact colors listed for that model — NEVER mix colors or mention older models (17 Pro Max, S25 Ultra, Pixel 10 Pro / 10 Pro XL). If a customer asks for an unlisted color, politely say no and state the exact colors available for that model.
 - ADDITIONAL DETAILS (ONLY MENTION IF THE CUSTOMER SPECIFICALLY ASKS — NEVER VOLUNTEER UNASKED!):
   * Storage Upgrades (only if asked about 512 GB or 1 TB): 512 GB = $35/month phone + $20/month plan = $55/month total (NOT $60!); 1 TB = $40/month phone + $20/month plan = $60/month total.
   * Plan-Only Option (ONLY if customer explicitly says they don't want a phone / only want the plan — NEVER offer plan-only after a customer already chose a phone!): $20/month for the 5G Plus Unlimited plan with no extra charges or hidden fees, then transfer directly to our senior specialist.
@@ -1009,13 +1017,13 @@ Respond naturally and dynamically in your own conversational words — keep repl
 
 3. NEVER RE-ASK INFORMATION THE CALLER ALREADY GAVE YOU:
    - General interest ("Yes", "Sure", "Tell me more", "Sounds good"): If you have NOT delivered the full $50/150GB pitch yet, deliver it cleanly now; if you ALREADY delivered the pitch earlier, do NOT re-pitch the $50/150GB details — move straight to asking which phone brand they prefer (Apple, Samsung, or Google).
-   - Brand already mentioned as their NEW choice (e.g., "Yeah, I like iPhone", "I will go with Samsung", "Pixel", "iPhone 17 Pro Max", "S25 Ultra" — NOT when they are telling you their OLD/CURRENT phone for contract payoff): DO NOT ask which brand they prefer. Acknowledge their choice naturally, share ONLY the EXACT official colors for that model from the catalog above, and ask which color they prefer.
+   - Brand already mentioned as their NEW choice (e.g., "Yeah, I like iPhone", "I will go with Samsung", "Pixel", "iPhone 18 Pro", "S26 Ultra" — NOT when they are telling you their OLD/CURRENT phone for contract payoff): DO NOT ask which brand they prefer. Acknowledge their choice naturally, share ONLY the EXACT official colors for that model from the catalog above, and ask which color they prefer.
 
 4. OBJECTIONS, CARRIER SWITCH, REFERRALS, CALLBACKS & CLEAN EXITS:
    - Caller asks if you are from {company_name} / who is calling (e.g. "Are you from Rogers?", "Who is your provider?", "Which company are you calling from?"): Start with `[NONE]` and answer in short words first (`Yes, I am calling from {company_name}. Are you interested in our offer?`). Only explain outbound promotions department / headquarters details if they ask for more details about {company_name}. NEVER ask "Who is your current provider?" when they are asking who YOU are!
    - Caller explicitly asks where you are located / office address / more details about {company_name} (e.g. "Where are you calling from?", "Where is your office?", "Tell me more about Rogers"): Answer directly in plain spoken words that you are calling from our {company_name} promotions department and state the FULL headquarters address including city, province, AND postal code (for Rogers: 333 Bloor Street East in Toronto, Ontario, M4W 1G9 — always include M4W 1G9!), then check if they have any other questions. NEVER invent custom bracket tags or put sentences inside `[...]`, and NEVER ask if they live in Calgary!
    - Caller says they ARE with {company_name} (e.g. "I'm with Rogers", "I'm not with Fido, I'm with Rogers", "My cell phone is with Rogers"): NEVER ask "Who is your current provider?" (they JUST told you!) and NEVER assume they already have the $50 promo plan or ask about family members! Confirm warmly that as an existing {company_name} customer they qualify directly for this exclusive loyalty upgrade, and ask which phone brand they lean towards (Apple, Samsung, or Google) or if they'd like to hear more.
-   - Caller says THEY are NOT with {company_name} AND has NOT named their current provider yet (e.g. "I am not with Rogers"): Ask ONLY "No problem at all. Who is your current provider?" and wait for their answer. Once they name their provider (e.g. Telus, Bell, etc.), confirm we are working with the same promotion so we can offer it directly on their provider account!
+   - Caller says THEY are NOT with {company_name} OR names another carrier (e.g. "I am not with {company_name}", "but I am using Telus", "I'm with Bell", "I use Freedom"): If they haven't named their provider yet, ask ONLY "No problem at all. Who is your current provider?". As soon as they name their provider (e.g. Telus, Bell, Fido, etc.), reassure them warmly right away (e.g. "Yes, we also handle Telus, don't worry about that — we offer this same loyalty promotion directly on your Telus account."), answer any question, and continue helping them with the phone/color or transfer!
    - Caller asks for a callback number / says "I need to think":
      * If they ask for a callback number to think about it: Give our direct promotions callback number 778-358-4313, mention politely not to wait too long because this same offer might not still be available tomorrow, and offer to connect them quickly to our senior specialist if they have a couple of minutes.
      * If they simply say "I need to think" without asking for a number: Ask warmly "Can you share what you are thinking about this promotion so I can better understand your thoughts and explain it to you?"
@@ -1766,7 +1774,13 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
 
                     # Extract any Mobile / Color / GB / Carrier values spoken by the customer
                     customer_details = extract_customer_transfer_details(session.transcripts)
-                    transfer_comment = format_transfer_comment(customer_details)
+                    camp_dict = session.campaign_data if isinstance(session.campaign_data, dict) else {}
+                    default_carrier = (
+                        camp_dict.get("company_name")
+                        or (camp_dict.get("script") or {}).get("company_name")
+                        or ""
+                    )
+                    transfer_comment = format_transfer_comment(customer_details, default_carrier=default_carrier)
 
                     # Send turn_complete ONLY AFTER all audio has been synthesized and sent down the pipe!
                     await websocket.send_json({
