@@ -7,8 +7,8 @@
   "auto_ssh_tunnel": true,
   "wasapi_exclusive": false,
   "audio_blocksize": 1024,
-  "ssh_host": "213.173.108.79",
-  "ssh_port": 10240,
+  "ssh_host": "81.27.69.180",
+  "ssh_port": 49030,
   "ssh_user": "root",
   "ssh_key_file": "id_ed25519"
 }

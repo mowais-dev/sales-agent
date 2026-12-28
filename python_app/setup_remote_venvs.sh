@@ -22,4 +22,7 @@ VIRTUAL_ENV=/opt/venv_tts uv pip install --no-cache fastapi uvicorn requests htt
 rm -rf /workspace/venv_tts
 ln -sfn /opt/venv_tts /workspace/venv_tts
 
+find /opt/venv_tts /opt/venv_f5 /usr/local/lib/python3.12/dist-packages/nvidia -type d -name lib 2>/dev/null > /etc/ld.so.conf.d/cuda_venv.conf || true
+ldconfig
+
 echo "=== ALL 3 VENVS SUCCESSFULLY CREATED AND LINKED ==="
