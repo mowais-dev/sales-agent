@@ -810,6 +810,49 @@ def has_pending_question(user_text: str) -> bool:
     )
     return any(m in u for m in q_markers)
 
+def is_hard_dnc_request(user_text: str) -> bool:
+    """Returns True when the caller explicitly demands removal / Do-Not-Call compliance."""
+    if not user_text:
+        return False
+    u = re.sub(r"[^a-z0-9\s']", " ", user_text.lower())
+    u = re.sub(r"\s+", " ", u).strip()
+    dnc_phrases = (
+        "remove my number", "take me off", "stop calling", "don't call", "dont call",
+        "do not call", "never call", "unsubscribe"
+    )
+    return any(p in u for p in dnc_phrases)
+
+def is_soft_refusal(user_text: str) -> bool:
+    """Returns True when the caller declines the offer without a callback request or DNC demand."""
+    if not user_text:
+        return False
+    u = re.sub(r"[^a-z0-9\s']", " ", user_text.lower())
+    u = re.sub(r"\s+", " ", u).strip()
+    if not u:
+        return False
+    # Callback / busy / driving / pending-question turns are not offer refusals
+    if any(k in u for k in ("call me at", "call me back at", "call back at", "driving", "busy", "working", "call you back", "your number", "any number")):
+        return False
+    # Neutral conversational phrases containing "no" (not a refusal)
+    if any(ok in u for ok in ("no problem", "no worries", "no question", "no more question", "no other question", "no roaming", "no hidden")):
+        return False
+    refusal_phrases = (
+        "not interested", "no thank", "no thanks", "don't want", "dont want",
+        "don't need", "dont need", "no i'm okay", "no im okay", "no i am okay",
+        "no i'm good", "no im good", "i'm good", "im good", "i am good",
+        "all good thank", "all good thanks", "thank you for calling", "thanks for calling",
+        "no one", "nobody", "only one line", "just me", "i'll pass", "ill pass",
+        "not for me", "not right now", "i said no"
+    )
+    if any(p in u for p in refusal_phrases):
+        return True
+    if u in ("no", "nope", "nah") or re.match(r"^(?:no|nope|nah)\b", u):
+        # Allow "no, I'm with Rogers" / "no, why..." style corrections/questions unless clearly declining
+        if any(c in u for c in ("i'm with", "im with", "i am with", "what ", "where ", "who ", "why ", "how ", "which ")):
+            return False
+        return True
+    return False
+
 def is_hesitation_or_filler(text: str) -> bool:
     """Detects if customer speech is strictly a pure non-word vocal hesitation or filler."""
     if not text:
@@ -978,8 +1021,11 @@ Respond naturally and dynamically in your own conversational words — keep repl
      * If they simply say "I need to think" without asking for a number: Ask warmly "Can you share what you are thinking about this promotion so I can better understand your thoughts and explain it to you?"
    - Caller asks why you are transferring to a senior specialist / why you cannot handle it yourself: Answer directly that you only share the offer details and reserve the promotion, while our senior specialist has the additional authorization to verify their account and finalize the order, and you will brief them so the customer won't have to repeat themselves; ask if they'd like you to connect them now. NEVER output `[TRANSFER]` while answering this objection unless they clearly say yes to connect.
    - Caller ID / mobile screen questions: Explain naturally that you are calling from our dedicated outbound {company_name} promotions lines so it shows a standard promotional number rather than the main customer service line, and that official confirmation is sent directly to their email and account. Never mention Fido/Koodo/Virgin or the public website/app for this.
-   - Already has the SAME plan / offer (e.g. "I already have the same plan", "Yes, but I already have the same plan", "I already have a plan" — ONLY when they mention already having the plan/offer, NOT when they merely say "I'm with Rogers" and NOT when they say they recently bought an iPhone 17 Pro): ALWAYS empathize and IMMEDIATELY ask ONCE if they have any family members or secondary lines who could use a brand new flagship phone and 150 GB of data for $50/month. Do NOT argue or re-pitch the phone to them! If they say they only have one line / no one, accept it immediately and close with `[HANGUP]` — NEVER repeat the family-member question!
-   - Declines family/secondary lines or firm refusal (e.g. "No, I have no one", "Just me", "I only have one line", "Nobody", "Not interested", "Remove my number", "Stop calling"): Respect their decision immediately, thank them politely for their time, say goodbye, and output `[HANGUP]` at the start of your reply. NEVER pivot to trade-in, cashback, or keeping their old phone after they decline!
+   - Already has the SAME plan / offer (e.g. "I already have the same plan", "Yes, but I already have the same plan", "I already have a plan" — ONLY when they mention already having the plan/offer, NOT when they merely say "I'm with Rogers" and NOT when they say they recently bought an iPhone 17 Pro): ALWAYS empathize and IMMEDIATELY ask ONCE if they have any family members or secondary lines who could use a brand new flagship phone and 150 GB of data for $50/month. Do NOT argue or re-pitch the phone to them! If they decline on a 2nd "no" / say they only have one line / no one, accept it immediately and close with `[HANGUP]` — NEVER repeat the family-member question!
+   - Explicit Do-Not-Call demands ("Remove my number", "Stop calling", "Don't call me"): Respect immediately, thank them politely, say goodbye, and output `[HANGUP]` at the start of your reply.
+   - Refusal / "No" / "Not interested" after the pitch:
+     * 1st refusal after the pitch: Do NOT output `[HANGUP]` yet! Empathize warmly with `[EMPATHY]` and gently insist ONCE by asking politely for the reason they are not interested (for example whether it is the monthly price, or if they are happy with their current phone/plan).
+     * 2nd refusal ("no" / "still not interested" / "no thanks") after you already asked why: Respect their decision immediately, thank them politely for their time, say goodbye cleanly in 1 short sentence, and start with `[HANGUP] [EMPATHY]`. NEVER pivot to trade-in or cashback after a 2nd refusal!
    - Referral Stage 1 (mentions a friend/relative is interested, hasn't given the phone number yet): Ask warmly for the best phone number to reach them at. Do NOT output `[CALLBACK]` or `[HANGUP]` yet.
    - Referral Stage 2 (caller speaks the phone number digits): Thank them, confirm our promotions team will reach out to them directly, say goodbye, and output `[CALLBACK]` at the start of your reply.
    - Driving right now (e.g. "I am driving right now, please call me later", "I'm driving"): NEVER ask when to call back or ask any follow-up question while they are driving! Immediately wish them a safe drive, confirm we will call them back later, say goodbye, and start with `[CALLBACK] [EMPATHY]` (e.g. `[CALLBACK] [EMPATHY] Please drive safely. I have noted a callback for later when you are free. Goodbye.`).
@@ -1015,6 +1061,7 @@ class CallSession:
         self.is_interrupted = False
         self.last_interjection_id = None
         self.recent_interjections: List[str] = []
+        self.refusal_count = 0
 
 SESSIONS: Dict[str, CallSession] = {}
 
@@ -1305,6 +1352,13 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         m.get("role") == "assistant" and ("150" in (m.get("content") or "") or "loyalty promotion" in (m.get("content") or "").lower())
                         for m in session.history[2:]
                     )
+                    hard_dnc = is_hard_dnc_request(user_text)
+                    soft_refusal = (not hard_dnc) and is_soft_refusal(user_text)
+                    if hard_dnc:
+                        session.refusal_count = max(session.refusal_count + 1, 2)
+                    elif soft_refusal and pitch_already_sent:
+                        session.refusal_count += 1
+
                     if is_turn1_after_greeting and turn_has_question:
                         turn1_q_note = (
                             "\n[Turn-1 Question Rule: The caller asked a question instead of saying 'I am fine'. "
@@ -1312,6 +1366,27 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             "and ask briefly if they'd like to hear about our offer. Do NOT mention 150 GB, $50, or phone models yet.]"
                         )
                         vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + turn1_q_note}]
+                    elif hard_dnc:
+                        dnc_note = (
+                            "\n[Caller asked to stop calling / remove their number. Respect immediately, "
+                            "start with [HANGUP] [EMPATHY], thank them briefly, and say goodbye politely.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + dnc_note}]
+                    elif soft_refusal and pitch_already_sent and session.refusal_count == 1:
+                        insist_note = (
+                            "\n[1st Refusal Rule: The caller declined once after hearing the pitch. "
+                            "Do NOT output [HANGUP] and do NOT say goodbye yet! Start with [EMPATHY], gently insist once, "
+                            "and ask politely for the reason they are not interested (for example whether it is the monthly price "
+                            "or if they are happy with their current phone or plan) in 1-2 short spoken sentences.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + insist_note}]
+                    elif soft_refusal and pitch_already_sent and session.refusal_count >= 2:
+                        hangup_note = (
+                            "\n[2nd Refusal Rule: The caller said no / declined a second time. "
+                            "Respect their decision immediately, start with [HANGUP] [EMPATHY], thank them warmly for their time, "
+                            "and say goodbye politely in 1 short spoken sentence.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + hangup_note}]
                     elif bot_invited_close and user_confirmed_proceed and not user_declined_or_blocked and not turn_has_question:
                         # Append reminder to last user turn copy so vLLM keeps 100% of its system-prompt prefix cache!
                         closing_note = (
@@ -1620,9 +1695,12 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         u_low = user_text.lower()
                         u_norm = re.sub(r"[^a-z0-9\s']", " ", u_low)
                         u_norm = re.sub(r"\s+", " ", u_norm).strip()
-                        if any(k in u_norm for k in ["not interested", "remove my number", "stop calling", "no thank", "no thanks", "don't want", "dont want", "don't need", "dont need", "no i'm okay", "no im okay", "no i am okay", "no i'm good", "no im good", "thank you for calling", "all good thank", "no one", "only one line"]) or u_norm in ("no", "nope", "nah"):
+                        if hard_dnc or (soft_refusal and (not pitch_already_sent or session.refusal_count >= 2)):
                             full_bot_reply = "No problem at all. Thank you so much for your time today and have a wonderful day."
                             action_tag = "HANGUP"
+                        elif soft_refusal and pitch_already_sent and session.refusal_count == 1:
+                            full_bot_reply = "I completely understand. Before I let you go, may I ask quickly what is holding you back, is it the monthly price or are you happy with your current phone?"
+                            action_tag = None
                         elif any(k in u_low for k in ["samsung", "galaxy"]):
                             full_bot_reply = "The Samsung Galaxy S26 Ultra is a fantastic choice. Which color do you prefer, Cobalt Violet, Sky Blue, Black, or White?"
                         elif any(k in u_low for k in ["apple", "iphone"]):
@@ -1660,6 +1738,15 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             action_tag = "CALLBACK"
                         elif "?" not in full_bot_reply and any(p in fb_low for p in ["removed your number", "have a wonderful day", "take care, goodbye", "have a great day. goodbye"]):
                             action_tag = "HANGUP"
+
+                    # Safety lock: block [HANGUP] on 1st post-pitch soft refusal so Sarah asks why first
+                    if action_tag == "HANGUP" and not hard_dnc and pitch_already_sent and session.refusal_count == 1:
+                        print("🛡️ [Hangup Blocked on 1st Refusal]: Asking reason before closing call!", flush=True)
+                        action_tag = None
+
+                    # Ensure 2nd post-pitch refusal (or hard DNC) always closes cleanly with HANGUP
+                    if not action_tag and (hard_dnc or (soft_refusal and pitch_already_sent and session.refusal_count >= 2)) and "?" not in full_bot_reply:
+                        action_tag = "HANGUP"
 
                     # Safety lock: ONLY block TRANSFER if Sarah's own reply asks a question (?)
                     if action_tag == "TRANSFER" and "?" in full_bot_reply:
