@@ -828,9 +828,30 @@ def is_hard_dnc_request(user_text: str) -> bool:
     )
     return any(p in u for p in dnc_phrases)
 
+def is_unavailable_callback(user_text: str) -> bool:
+    """Returns True when caller is hospitalized, in an emergency, driving, or temporarily unavailable (should record CALLBACK, not NI refusal)."""
+    if not user_text:
+        return False
+    u = re.sub(r"[^a-z0-9\s']", " ", user_text.lower())
+    u = re.sub(r"\s+", " ", u).strip()
+    if not u:
+        return False
+    if any(k in u for k in ("your number", "any number", "call you back", "callback number", "call back number")):
+        return False
+    unavailable_phrases = (
+        "hospital", "emergency room", "in emergency", "urgent care", "surgery", "icu",
+        "ambulance", "funeral", "passed away", "bereavement", "doctor's office", "at the doctor",
+        "not feeling well", "sick right now", "driving", "behind the wheel", "on the road",
+        "can't talk right now", "cannot talk right now", "cant talk right now",
+        "not a good time", "bad time", "in a meeting", "call me later", "call back later", "call me back later"
+    )
+    return any(p in u for p in unavailable_phrases)
+
 def is_soft_refusal(user_text: str) -> bool:
     """Returns True when the caller declines the offer without a callback request or DNC demand."""
     if not user_text:
+        return False
+    if is_unavailable_callback(user_text):
         return False
     u = re.sub(r"[^a-z0-9\s']", " ", user_text.lower())
     u = re.sub(r"\s+", " ", u).strip()
@@ -1036,7 +1057,7 @@ Respond naturally and dynamically in your own conversational words — keep repl
      * 2nd refusal ("no" / "still not interested" / "no thanks") after you already asked why: Respect their decision immediately, thank them politely for their time, say goodbye cleanly in 1 short sentence, and start with `[HANGUP] [EMPATHY]`. NEVER pivot to trade-in or cashback after a 2nd refusal!
    - Referral Stage 1 (mentions a friend/relative is interested, hasn't given the phone number yet): Ask warmly for the best phone number to reach them at. Do NOT output `[CALLBACK]` or `[HANGUP]` yet.
    - Referral Stage 2 (caller speaks the phone number digits): Thank them, confirm our promotions team will reach out to them directly, say goodbye, and output `[CALLBACK]` at the start of your reply.
-   - Driving right now (e.g. "I am driving right now, please call me later", "I'm driving"): NEVER ask when to call back or ask any follow-up question while they are driving! Immediately wish them a safe drive, confirm we will call them back later, say goodbye, and start with `[CALLBACK] [EMPATHY]` (e.g. `[CALLBACK] [EMPATHY] Please drive safely. I have noted a callback for later when you are free. Goodbye.`).
+   - Driving / Hospital / Medical Emergency / Unavailable Right Now (e.g. "I'm in the hospital", "emergency", "surgery", "I am driving right now", "can't talk right now", "call me later"): NEVER pitch, NEVER insist, NEVER ask why they aren't interested, and NEVER output `[HANGUP]`! Respond with genuine warmth (e.g., wish them a speedy recovery / safe drive / all the best), mention we'll note a callback for later when things settle down, say goodbye politely, and start with `[CALLBACK] [EMPATHY]`.
    - Busy / Working / Don't have time (e.g. "I don't have time", "I'm working right now"): NEVER ask for their phone number and NEVER ask who their provider is. Ask ONLY "When would be a good time for me to call you back?". If they change their mind and say they DO have time / are ready now (e.g. "I have time", "I am ready"), move straight into the offer/brand question instead of asking for a callback!
    - Callback time given (e.g. "Call me back at 5 PM", "Tomorrow morning", "Later tonight"): NEVER ask for their phone number, email, or any follow-up question — we ALREADY have their phone number on file! Immediately confirm the callback time warmly, say goodbye, and start with `[CALLBACK] [CASUAL]` (e.g. `[CALLBACK] [CASUAL] I have scheduled a callback for you at 5 PM today. Have a great day, goodbye.`). NEVER output `[HANGUP]` for a callback!
 
@@ -1070,6 +1091,7 @@ class CallSession:
         self.last_interjection_id = None
         self.recent_interjections: List[str] = []
         self.refusal_count = 0
+        self.unavailable_cb_triggered = False
 
 SESSIONS: Dict[str, CallSession] = {}
 
@@ -1361,7 +1383,10 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         for m in session.history[2:]
                     )
                     hard_dnc = is_hard_dnc_request(user_text)
-                    soft_refusal = (not hard_dnc) and is_soft_refusal(user_text)
+                    unavailable_cb = (not hard_dnc) and is_unavailable_callback(user_text)
+                    if unavailable_cb:
+                        session.unavailable_cb_triggered = True
+                    soft_refusal = (not hard_dnc) and (not unavailable_cb) and (not session.unavailable_cb_triggered) and is_soft_refusal(user_text)
                     if hard_dnc:
                         session.refusal_count = max(session.refusal_count + 1, 2)
                     elif soft_refusal and pitch_already_sent:
@@ -1380,6 +1405,14 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             "start with [HANGUP] [EMPATHY], thank them briefly, and say goodbye politely.]"
                         )
                         vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + dnc_note}]
+                    elif unavailable_cb:
+                        cb_note = (
+                            "\n[Medical / Unavailable Callback Rule: The caller is in the hospital, an emergency, driving, or unavailable right now. "
+                            "Do NOT insist, do NOT ask why they aren't interested, and do NOT output [HANGUP]. "
+                            "Start with [CALLBACK] [EMPATHY], offer genuine warm wishes (e.g. speedy recovery / safe drive), "
+                            "mention we have noted a callback for later when things settle down, and say goodbye politely in 1-2 short sentences.]"
+                        )
+                        vllm_messages = vllm_messages[:-1] + [{"role": "user", "content": user_text + cb_note}]
                     elif soft_refusal and pitch_already_sent and session.refusal_count == 1:
                         insist_note = (
                             "\n[1st Refusal Rule: The caller declined once after hearing the pitch. "
@@ -1703,7 +1736,10 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                         u_low = user_text.lower()
                         u_norm = re.sub(r"[^a-z0-9\s']", " ", u_low)
                         u_norm = re.sub(r"\s+", " ", u_norm).strip()
-                        if hard_dnc or (soft_refusal and (not pitch_already_sent or session.refusal_count >= 2)):
+                        if unavailable_cb:
+                            full_bot_reply = "I completely understand. Please take care and focus on getting well, I have noted a callback for later when you are free. Goodbye."
+                            action_tag = "CALLBACK"
+                        elif hard_dnc or (soft_refusal and (not pitch_already_sent or session.refusal_count >= 2)):
                             full_bot_reply = "No problem at all. Thank you so much for your time today and have a wonderful day."
                             action_tag = "HANGUP"
                         elif soft_refusal and pitch_already_sent and session.refusal_count == 1:
@@ -1746,6 +1782,10 @@ async def call_websocket_endpoint(websocket: WebSocket, call_id: str):
                             action_tag = "CALLBACK"
                         elif "?" not in full_bot_reply and any(p in fb_low for p in ["removed your number", "have a wonderful day", "take care, goodbye", "have a great day. goodbye"]):
                             action_tag = "HANGUP"
+
+                    # Unavailable / Medical / Hospital callback override: NEVER classify as HANGUP (NI), always CALLBACK (CALLBK)
+                    if (unavailable_cb or session.unavailable_cb_triggered) and not hard_dnc and "?" not in full_bot_reply:
+                        action_tag = "CALLBACK"
 
                     # Safety lock: block [HANGUP] on 1st post-pitch soft refusal so Sarah asks why first
                     if action_tag == "HANGUP" and not hard_dnc and pitch_already_sent and session.refusal_count == 1:
